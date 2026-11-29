@@ -839,6 +839,10 @@ window.__ModuleLoader__.load({
       }
       if (!response.ok || payload?.ok === false) {
         const error = new Error(hostError || gatewayError?.message || gatewayError?.code || `HTTP ${response.status}`)
+        if (remote) {
+          error.status = response.status
+          error.code = gatewayError?.code
+        }
         error.rejected = (hostError !== undefined || gatewayError !== undefined) && response.status >= 400 && response.status < 500
         throw error
       }
@@ -892,7 +896,113 @@ window.__ModuleLoader__.load({
         ?? h(Toast, { key: notice.seq, text, icon: h(IconWarningOutlineRegular), onDone })
     }
 
-    function createControlOperations({ report, reportWindow }) {
+    // This page-local cache carries trigger labels only. A live binding GET still
+    // owns capabilities, write revisions and the submission guard.
+    const MAX_REMOTE_DISPLAY_ENTRIES = 64
+
+    function createRemoteControlDisplay() {
+      const changes = createPickerStore(0)
+      const routes = new Map()
+      const entries = new Map()
+      let owner
+      let defaultAuthority = {}
+      let removalEpoch = 0
+      const notify = () => changes.publish(changes.getSnapshot() + 1)
+      const authority = sessionId => routes.get(REMOTE_PROVIDER.exec(sessionId)?.[1]) ?? defaultAuthority
+      const grant = sessionId => owner !== undefined && authority(sessionId).epoch !== undefined ? authority(sessionId) : undefined
+      const clearHost = serverId => {
+        for (const id of entries.keys()) if (REMOTE_PROVIDER.exec(id)?.[1] === serverId) entries.delete(id)
+      }
+      const withdraw = serverId => {
+        if (routes.get(serverId)?.blocked) return false
+        routes.set(serverId, { blocked: true })
+        clearHost(serverId)
+        return true
+      }
+      const forget = sessionId => {
+        if (entries.delete(sessionId)) notify()
+      }
+      return {
+        ...changes,
+        grant,
+        authority,
+        removalEpoch: () => removalEpoch,
+        removeSession(id) {
+          if (REMOTE_PROVIDER.exec(id) === null) return
+          removalEpoch += 1
+          forget(id)
+        },
+        owner(epoch) {
+          if (typeof epoch !== 'string' || !epoch || owner === epoch) return
+          if (owner !== undefined) routes.clear()
+          defaultAuthority = {}
+          entries.clear()
+          owner = epoch
+          notify()
+        },
+        route({ serverId, routeEpoch, available }) {
+          if (!/^[0-9a-f]{8}$/u.test(serverId) || typeof routeEpoch !== 'string' || !routeEpoch) return
+          const previous = routes.get(serverId)
+          if (available === true) {
+            if (previous?.epoch === routeEpoch) return
+            routes.set(serverId, { epoch: routeEpoch })
+            clearHost(serverId)
+          } else if (previous?.epoch !== routeEpoch || !withdraw(serverId)) return
+          notify()
+        },
+        invalidate({ serverId, routeEpoch, sessionId }) {
+          if (routes.get(serverId)?.epoch !== routeEpoch || REMOTE_PROVIDER.exec(sessionId)?.[1] !== serverId) return
+          // Fence outstanding reads even before the route-withdrawal frame arrives.
+          withdraw(serverId)
+          notify()
+        },
+        reset(blocked = false) {
+          defaultAuthority = { blocked }
+          routes.clear()
+          entries.clear()
+          owner = undefined
+          notify()
+        },
+        forget,
+        reject(address, scope, error) {
+          if (!scope.authorized()) return false
+          if ((error.status === 401 || error.status === 403) && error.code === 'forbidden') {
+            if (defaultAuthority.blocked !== true || owner !== undefined || routes.size > 0) this.reset(true)
+            return true
+          }
+          if (['revoked', 'remote-unpaired', 'remote-mismatch', 'remote-binding-changed', 'remote-connecting', 'remote-offline'].includes(error.code)) {
+            const serverId = REMOTE_PROVIDER.exec(address.sessionId)[1]
+            if (routes.has(serverId) && withdraw(serverId)) notify()
+            return true
+          }
+          const denied = error.code === 'not-shared' || error.status === 403 || error.status === 401
+          if (denied) this.removeSession(address.sessionId)
+          else if (scope.current() && (error.status === 409 || error.message === 'invalid-session-controls')) {
+            forget(address.sessionId)
+            return true
+          }
+          return denied
+        },
+        read(sessionId) {
+          const entry = entries.get(sessionId)
+          return entry !== undefined && entry.grant === grant(sessionId) ? entry : undefined
+        },
+        confirm(address, currentGrant, confirmed) {
+          const { sessionId, provider, model } = address
+          if (currentGrant === undefined || currentGrant !== grant(sessionId) || confirmed === SESSION_INACTIVE) return
+          const window = confirmed?.contextWindow?.value
+          const speed = confirmed?.speed?.value
+          if (window === undefined && speed === undefined) { forget(sessionId); return }
+          entries.delete(sessionId)
+          entries.set(sessionId, { provider: provider.slice(REMOTE_PROVIDER.exec(provider)[0].length), model, window, speed, grant: currentGrant })
+          // Insertion order tracks the most recently confirmed sessions.
+          if (entries.size > MAX_REMOTE_DISPLAY_ENTRIES) entries.delete(entries.keys().next().value)
+          notify()
+        },
+      }
+    }
+
+    function createControlOperations({ report, reportWindow }, remoteDisplay) {
       let controller = new AbortController()
       let sessions = new WeakMap()
       let generation = 0
@@ -904,8 +1014,18 @@ window.__ModuleLoader__.load({
         version += 1
         for (const listener of listeners) listener()
       }
-      const confirm = (entry, confirmed) => {
+      const captureDisplay = entry => entry.displayScopes?.values().next().value?.()
+      const confirm = (entry, confirmed, scope, saved = false) => {
         entry.confirmed = confirmed
+        entry.confirmedAuthority = scope?.authority
+        entry.displayRejected = false
+        if (scope?.current()) remoteDisplay.confirm(entry.address, scope.grant, confirmed)
+        else if (saved && scope?.authorized() && scope.cached !== undefined
+          && remoteDisplay.read(entry.address.sessionId) === scope.cached) {
+          // A save can finish after the seat goes away. Discard its old labels
+          // without replacing any newer read from a remounted seat.
+          remoteDisplay.forget(entry.address.sessionId)
+        }
         const warning = confirmed?.windowWarning
         if (warning === undefined) return
         const { sessionId } = entry.address
@@ -948,11 +1068,19 @@ window.__ModuleLoader__.load({
           return
         }
         entry.refreshRequested = false
+        const scope = captureDisplay(entry)
         const tag = {}
         entry.reading = tag
         void requestSessionControls(entry.address, entry.session.signal).then((confirmed) => {
           if (entry.session.signal.aborted || entry.reading !== tag || entry.refreshRequested) return
-          confirm(entry, confirmed === SESSION_INACTIVE ? null : confirmed)
+          if (confirmed === SESSION_INACTIVE) {
+            // Keep trigger-only data while the cold Agent starts, but clear live options.
+            confirm(entry, null)
+            entry.inactive = true
+          } else {
+            confirm(entry, confirmed, scope)
+            entry.inactive = false
+          }
           entry.loadError = undefined
           if (confirmed === SESSION_INACTIVE && retry < INACTIVE_RETRY_MS.length && entry.isCurrent?.()) {
             entry.inactiveRetry = window.setTimeout(() => {
@@ -961,6 +1089,7 @@ window.__ModuleLoader__.load({
           }
         }, (error) => {
           if (entry.session.signal.aborted || entry.reading !== tag) return
+          if (scope !== undefined && remoteDisplay.reject(entry.address, scope, error)) entry.displayRejected = true
           entry.loadError = error
         }).finally(() => {
           if (entry.session.signal.aborted || entry.reading !== tag) return
@@ -975,6 +1104,7 @@ window.__ModuleLoader__.load({
         if (!entry.unknown) return
         if (entry.verifying) return entry.verifying
         const { signal } = entry.session
+        const scope = captureDisplay(entry)
         entry.verifying = requestSessionControls(entry.address, signal).then((confirmed) => {
           if (signal.aborted) throw signal.reason
           const uncertain = entry.unknown
@@ -984,7 +1114,7 @@ window.__ModuleLoader__.load({
           if (record(uncertain) && confirmsBatch(confirmed, uncertain.verifyBase, uncertain.changes, true)) {
             uncertain.receipt = confirmed
           }
-          confirm(entry, confirmed)
+          confirm(entry, confirmed, scope, true)
           entry.unknown = undefined
           entry.loadError = undefined
           for (const [field, value] of Object.entries(entry.failed)) {
@@ -996,6 +1126,7 @@ window.__ModuleLoader__.load({
           publish()
         }).catch((error) => {
           if (!signal.aborted) {
+            if (scope !== undefined && remoteDisplay.reject(entry.address, scope, error)) entry.displayRejected = true
             entry.loadError = error
             publish()
           }
@@ -1035,7 +1166,7 @@ window.__ModuleLoader__.load({
         const { signal } = session
         while (!signal.aborted && session.queue.length > 0) {
           const batch = session.queue.shift()
-          const { entry, changes, base, predecessor, select } = batch
+          const { entry, changes, base, predecessor, select, scope } = batch
           const remaining = { ...changes }
           let error
           try {
@@ -1062,7 +1193,7 @@ window.__ModuleLoader__.load({
                 if (batch.receipt === undefined) throw error
               }
               if (signal.aborted) return
-              confirm(entry, batch.receipt)
+              confirm(entry, batch.receipt, scope, true)
             } else {
               // A legacy Host keeps its independent writes and native effort selection.
               for (const [field, value] of Object.entries(changes)) {
@@ -1073,7 +1204,7 @@ window.__ModuleLoader__.load({
                 } else {
                   try {
                     const receipt = await requestSessionControls(entry.address, signal, { field, value })
-                    if (!signal.aborted) confirm(entry, receipt)
+                    if (!signal.aborted) confirm(entry, receipt, scope, true)
                   } catch (error) {
                     if (!error.rejected) entry.unknown = 'legacy'
                     throw error
@@ -1086,6 +1217,7 @@ window.__ModuleLoader__.load({
             entry.loadError = undefined
           } catch (failure) {
             if (signal.aborted) return
+            if (scope !== undefined && remoteDisplay.reject(entry.address, scope, failure)) entry.displayRejected = true
             error = failure
           }
           entry.pending.shift()
@@ -1194,7 +1326,7 @@ window.__ModuleLoader__.load({
           if (session.signal.aborted) return
           entry.reading = undefined
           for (const field of Object.keys(changes)) delete entry.failed[field]
-          const batch = { entry, changes, base, predecessor, select, isCurrent }
+          const batch = { entry, changes, base, predecessor, select, isCurrent, scope: captureDisplay(entry) }
           entry.pending.push(batch)
           session.queue.push(batch)
           if (session.cycle === undefined) {
@@ -1445,13 +1577,16 @@ window.__ModuleLoader__.load({
 
     function RemoteSessionPicker({
       sessionId, hostId, locked, connectionEpoch, available, useProjection, useSession, report,
-      guard, getBinding, selectionOperations, controlOperations, routable, ...props
+      guard, getBinding, selectionOperations, controlOperations, remoteDisplay, routable, ...props
     }) {
       const epoch = useSnapshot(connectionEpoch)
+      useSnapshot(remoteDisplay)
       const { controlsRevision } = useSnapshot(routable)
       const backend = useMemo(() => createSessionHost(sessionId, report), [epoch, report, sessionId])
       const projection = useProjection('modelSelection')
       const running = useSession(snapshot => snapshot.running === true)
+      const removed = useSession(snapshot => snapshot.removed === true)
+      available = available && !removed
       const { value: catalog, error } = useSnapshot(backend.catalog)
       const [pendingTarget, setPending] = useState(undefined)
       const [receipt, setReceipt] = useState(null)
@@ -1496,7 +1631,19 @@ window.__ModuleLoader__.load({
         && currentAddress.current?.sessionId === candidate?.sessionId
         && currentAddress.current?.provider === candidate?.provider && currentAddress.current?.model === candidate?.model,
       [binding, getBinding])
-      const remoteControls = useMemo(() => ({ address, isAddressCurrent }), [address, isAddressCurrent])
+      const authority = remoteDisplay.authority(sessionId)
+      const grant = available && binding?.sessionId === sessionId ? remoteDisplay.grant(sessionId) : undefined
+      const cached = grant === undefined ? undefined : remoteDisplay.read(sessionId)
+      const display = cached !== undefined && (projection === undefined && boundSelection === null
+        || cached.provider === boundSelection?.provider && cached.model === boundSelection?.model) ? cached : undefined
+      const selectedProvider = boundSelection?.provider
+      const selectedModel = boundSelection?.model
+      useLayoutEffect(() => {
+        const previous = remoteDisplay.read(sessionId)
+        if (previous !== undefined && (projection !== undefined || selectedProvider !== undefined)
+          && (previous.provider !== selectedProvider || previous.model !== selectedModel)) remoteDisplay.forget(sessionId)
+      }, [projection, remoteDisplay, selectedModel, selectedProvider, sessionId])
+      const remoteControls = useMemo(() => ({ address, isAddressCurrent, authority, grant, remoteDisplay }), [address, authority, grant, isAddressCurrent, remoteDisplay])
       const applySelection = useCallback((selection, waitForControls, isCurrent) => {
         const token = lifetime.current
         if (locked || !available || token == null || binding == null || getBinding() !== binding
@@ -1530,7 +1677,7 @@ window.__ModuleLoader__.load({
       }, [backend])
       return h(ModelPicker, {
         ...props, sessionId, locked, available, running, state, catalog: availability, pendingTarget, applySelection,
-        showProviderIds: true, controlOperations, remoteControls,
+        showProviderIds: true, controlOperations, remoteControls, remoteDisplay: display,
         load, favorites: backend.favorites, guard, getBinding, waitForSelection,
       })
     }
@@ -1585,7 +1732,7 @@ window.__ModuleLoader__.load({
       locked, available, directory = EMPTY_DIRECTORY, state, catalog, load, select, favorites = EMPTY_FAVORITES_STORE,
       favoriteState: controlledFavorites, toggleFavorite = favorites.toggle, reloadFavorites = favorites.refresh,
       setTeamEnabled, teamMode, modelSelection, showTeam, running = false,
-      controlOperations, guard, getBinding = NO_BINDING, remoteControls, waitForSelection,
+      controlOperations, guard, getBinding = NO_BINDING, remoteControls, remoteDisplay, waitForSelection,
       pendingTarget: selectionTarget, applySelection,
       modelControls, modelControlSelection, onSelectModelControl,
       sessionId, composerId, registerPickerOpener, openerRef, draftMode = false, showProviderIds = false, t,
@@ -1735,11 +1882,22 @@ window.__ModuleLoader__.load({
         if (entry === null || remoteControls === undefined) return
         const isCurrent = () => remoteControls.isAddressCurrent(entry.address)
         entry.isCurrent = isCurrent
+        const { authority, grant, remoteDisplay } = remoteControls
+        const scopes = entry.displayScopes ??= new Map()
+        scopes.set(isCurrent, () => {
+          const removalEpoch = remoteDisplay.removalEpoch()
+          const authorized = () => remoteDisplay.authority(entry.address.sessionId) === authority
+            && remoteDisplay.grant(entry.address.sessionId) === grant && remoteDisplay.removalEpoch() === removalEpoch
+          const cached = remoteDisplay.read(entry.address.sessionId)
+          const sameModel = cached?.model === entry.address.model
+            && cached?.provider === entry.address.provider.slice(REMOTE_PROVIDER.exec(entry.address.provider)[0].length)
+          return { authority, grant, cached: sameModel ? cached : undefined, authorized,
+            current: () => scopes.has(isCurrent) && isCurrent() && authorized() }
+        })
         return () => {
-          if (entry.isCurrent === isCurrent) {
-            entry.isCurrent = undefined
-            window.clearTimeout(entry.inactiveRetry)
-          }
+          scopes.delete(isCurrent)
+          if (entry.isCurrent === isCurrent) entry.isCurrent = scopes.keys().next().value
+          if (scopes.size === 0) window.clearTimeout(entry.inactiveRetry)
         }
       }, [entry, remoteControls])
       const canGuard = binding != null && guardedBinding === binding
@@ -1796,24 +1954,32 @@ window.__ModuleLoader__.load({
       const effortLabel = reasoning === undefined || (draftMode && efforts !== undefined && options.effort.length === 0) ? undefined
         : effectiveEffort === undefined ? t('effort.providerDefault')
         : reasoning.efforts.find(level => level.id === effectiveEffort)?.name ?? effectiveEffort
-      const windowLabel = busy || effectiveWindow === undefined ? undefined
-        : t('contextWindow.tokens', { count: effectiveWindow })
-      const speedLabel = busy || values.speed === undefined ? undefined : t(`speed.${values.speed}`)
+      const revokedDisplay = remoteControls !== undefined && (remoteControls.authority.blocked || entry?.displayRejected
+        || (entry?.confirmedAuthority !== undefined && entry.confirmedAuthority !== remoteControls.authority))
+      const useDisplay = confirmed === undefined || entry?.inactive === true
+      const shownWindow = revokedDisplay ? undefined : useDisplay && effectiveWindow === undefined ? remoteDisplay?.window : effectiveWindow
+      const shownSpeed = revokedDisplay ? undefined : useDisplay && values.speed === undefined ? remoteDisplay?.speed : values.speed
+      const windowLabel = busy || shownWindow === undefined ? undefined
+        : t('contextWindow.tokens', { count: shownWindow })
+      const speedLabel = busy || shownSpeed === undefined ? undefined : t(`speed.${shownSpeed}`)
       const controlLabels = [
         windowLabel && t('trigger.control', { label: t('contextWindow.row'), value: windowLabel }),
         speedLabel && t('trigger.control', { label: t('speed.row'), value: speedLabel }),
       ].filter(Boolean)
-      const waiting = displaySelection === null && state.status === 'loading'
+      const triggerSelection = displaySelection ?? remoteDisplay ?? null
+      const triggerRow = currentRow ?? (triggerSelection === null ? undefined
+        : rowByKey.get(`${triggerSelection.provider}\u0000${triggerSelection.model}`))
+      const waiting = triggerSelection === null && state.status === 'loading'
 
       const modelLabel = waiting
         ? t('trigger.loading')
-        : currentRow?.model.name
-          ?? (displaySelection === null ? t('trigger.fallback') : `${displaySelection.provider}/${displaySelection.model}`)
+        : triggerRow?.model.name
+          ?? (triggerSelection === null ? t('trigger.fallback') : `${triggerSelection.provider}/${triggerSelection.model}`)
       const triggerEffort = busy ? undefined : effortLabel
       const triggerLabel = triggerEffort === undefined ? modelLabel : `${modelLabel} · ${triggerEffort}`
       const triggerAria = waiting
         ? t('trigger.loading')
-        : displaySelection === null
+        : triggerSelection === null
           ? t('trigger.fallback')
           : triggerEffort === undefined
             ? t('trigger.aria', { model: modelLabel })
@@ -1868,7 +2034,7 @@ window.__ModuleLoader__.load({
       // Warm opens display cached values while the refresh runs.
       useEffect(() => {
         if (entry !== null) controlOperations.load(entry)
-      }, [entry, catalog.controlsRevision, controlOperations])
+      }, [entry, catalog.controlsRevision, controlOperations, remoteControls])
       useEffect(() => {
         if (entry === null || pendingWindowId === undefined) return
         if (!running) {
@@ -2436,15 +2602,15 @@ window.__ModuleLoader__.load({
           ref: triggerRef,
           type: 'button',
           className: 't3mp-trigger',
-          'aria-label': [triggerAria, ...controlLabels, currentRow?.providerName].filter(Boolean).join(' · '),
+          'aria-label': [triggerAria, ...controlLabels, triggerRow?.providerName].filter(Boolean).join(' · '),
           'aria-haspopup': 'dialog',
           'aria-expanded': open,
-          title: [triggerLabel, ...controlLabels, currentRow?.providerName, toggleLabel()].filter(Boolean).join(' · '),
+          title: [triggerLabel, ...controlLabels, triggerRow?.providerName, toggleLabel()].filter(Boolean).join(' · '),
           disabled: locked,
           onClick: toggle,
         },
-          displaySelection !== null
-            ? h(ProviderLogo, { providerId: displaySelection.provider, className: 't3mp-trigger-glyph' })
+          triggerSelection !== null
+            ? h(ProviderLogo, { providerId: triggerSelection.provider, className: 't3mp-trigger-glyph' })
             : h(ChevronDownIcon, { className: 't3mp-trigger-fallback' }),
           h('span', { className: 't3mp-trigger-label' }, modelLabel),
           triggerEffort === undefined
@@ -2454,9 +2620,9 @@ window.__ModuleLoader__.load({
             ? h('span', { className: 't3mp-badge' }, t('badge.unavailable'))
             : null,
           windowLabel === undefined ? null : h('span', {
-            className: 't3mp-trigger-window', 'data-t3mp-window': effectiveWindow, 'aria-hidden': true,
-          }, effectiveWindow % 1000 === 0 ? t('contextWindow.short', { count: effectiveWindow / 1000 }) : String(effectiveWindow)),
-          speedLabel === undefined || values.speed === 'standard' ? null : h(SpeedIcon, { speed: values.speed }),
+            className: 't3mp-trigger-window', 'data-t3mp-window': shownWindow, 'aria-hidden': true,
+          }, shownWindow % 1000 === 0 ? t('contextWindow.short', { count: shownWindow / 1000 }) : String(shownWindow)),
+          speedLabel === undefined || shownSpeed === 'standard' ? null : h(SpeedIcon, { speed: shownSpeed }),
           h(ChevronDownIcon, { className: open ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }),
         ),
         open ? ReactDOM.createPortal(panel, document.body) : null,
@@ -2880,7 +3046,8 @@ window.__ModuleLoader__.load({
         })
       })
       const routable = createRoutableStore(ctx.remote)
-      const controlOperations = createControlOperations(notices)
+      const remoteDisplay = createRemoteControlDisplay()
+      const controlOperations = createControlOperations(notices, remoteDisplay)
       let connectionGeneration
       const getBinding = (sessionId) => {
         if (connectionGeneration !== undefined && connectionGeneration.getSnapshot() === undefined) return undefined
@@ -2916,6 +3083,26 @@ window.__ModuleLoader__.load({
       })
 
       const refresh = routable.refresh
+      let rejectedGeneration
+      const acceptDisplayAuthority = () => {
+        const current = connectionGeneration?.getSnapshot()?.id
+        return current !== undefined && current !== rejectedGeneration
+      }
+      ctx.remote.$on('api-session/history-owner', ({ ownerEpoch }) => {
+        if (acceptDisplayAuthority()) remoteDisplay.owner(ownerEpoch)
+      })
+      ctx.remote.$on('api-session/history-route', (route) => {
+        if (acceptDisplayAuthority()) remoteDisplay.route(route)
+      })
+      ctx.remote.$on('api-session/history-invalidated', (invalidation) => remoteDisplay.invalidate(invalidation))
+      ctx.remote.$on('api-session/removed', (id) => remoteDisplay.removeSession(id))
+      const endDisplayAuthority = ({ generation }) => {
+        if (generation === undefined || generation !== connectionGeneration?.getSnapshot()?.id) return
+        rejectedGeneration = generation
+        remoteDisplay.reset(true)
+      }
+      ctx.on('connection/history-authorization-ended', endDisplayAuthority)
+      ctx.on('connection/authentication-rejected', endDisplayAuthority)
       const invalidateControls = () => {
         connectionEpoch.publish(connectionEpoch.getSnapshot() + 1)
         guard.reset()
@@ -2933,11 +3120,15 @@ window.__ModuleLoader__.load({
             if (current === previous) return
             const hadConnection = previous !== undefined
             previous = current
-            if (hadConnection) invalidateControls()
+            if (hadConnection) {
+              remoteDisplay.reset()
+              invalidateControls()
+            }
           })
           return () => {
             unsubscribe()
             connectionGeneration = undefined
+            remoteDisplay.reset()
           }
         }, 't3-model-picker: connection generation')
       })
@@ -2985,7 +3176,7 @@ window.__ModuleLoader__.load({
           if (sessionId.startsWith('zr~')) {
             return {
               hostId: remote?.[1] ?? '', connectionEpoch, report: notices.report, registerPickerOpener,
-              controlOperations, routable, selectionOperations, guard, getBinding: () => getBinding(sessionId),
+              controlOperations, remoteDisplay, routable, selectionOperations, guard, getBinding: () => getBinding(sessionId),
               available: available && remote !== null && sessionId.length > remote[0].length,
             }
           }

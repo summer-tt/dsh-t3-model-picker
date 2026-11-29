@@ -8,6 +8,12 @@
  * come from the seat's own `inject()`, so the component sees what the composer
  * gives it.
  *
+ * The last section (`checkRemoteControlsDisplayCache`) drives the Zen Remote
+ * seat the same way: the fake fetch answers the model-controls GET, and the
+ * Host's forwarded history-authorization events (`api-session/history-owner`,
+ * `history-route`, `history-invalidated`) are delivered to the listeners the
+ * plugin registered, in the order the real Host sends them.
+ *
  * The plugin itself has no dependencies, so the harness brings its own:
  *
  *   npm install --no-save react react-dom jsdom
@@ -89,7 +95,7 @@ const GROUPS = [
 const CURRENT = { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'medium' }
 
 /** Boot a page, load the real client half, and hand back what a check needs. */
-async function boot({ platform, handleHostRequest, handleControlsRequest }) {
+async function boot({ platform, handleHostRequest, handleControlsRequest, connection = false }) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'http://localhost/',
     pretendToBeVisual: true,
@@ -127,7 +133,18 @@ async function boot({ platform, handleHostRequest, handleControlsRequest }) {
   const sends = []
   const directoryCalls = []
   const hostRequests = []
+  // Every listener the plugin registers, by event name, in registration order.
+  // `ctx.on` and `ctx.remote.$on` share this map exactly as Cordis's event bus
+  // would deliver both through the same listener chain.
   const handlers = new Map()
+  const listen = (name, listener) => {
+    const list = handlers.get(name) ?? []
+    list.push(listener)
+    handlers.set(name, list)
+  }
+  const emit = (name, ...args) => act(async () => {
+    for (const listener of handlers.get(name) ?? []) await listener(...args)
+  })
   let teamError
   const team = createStore({ enabled: false })
   const teamCalls = []
@@ -143,18 +160,32 @@ async function boot({ platform, handleHostRequest, handleControlsRequest }) {
     return handleControlsRequest?.(url, request) ?? new Response('Not found', { status: 404 })
   }
   const bindings = new Map()
+  // The published Connection generation. The real gateway publishes `{ id }`
+  // once the browser Client is admitted; history authorization events only
+  // count while a generation is published, which `acceptDisplayAuthority` checks.
+  const connectionGeneration = createStore(undefined)
   const ctx = {
     effect(fn) { disposers.push(fn()) },
-    on(name, listener) { handlers.set(name, listener) },
+    on(name, listener) { listen(name, listener) },
     provide(name, service) { if (name === 't3ModelPicker') draftPicker = service.DraftPicker },
-    inject(_keys, setup) { setup(ctx) },
+    inject(keys, setup) {
+      // With `connection: true`, `inject(['connection'])` receives a scope
+      // whose `connection.generation` is the published source, as the real
+      // gateway publishes `{ id }` once the browser Client is admitted.
+      // Without it the plugin sees a profile that has no Connection service,
+      // which is how the local Session checks run (the binding is unconditional).
+      const scope = connection && keys.includes('connection')
+        ? { ...ctx, connection: { generation: connectionGeneration } }
+        : ctx
+      setup(scope)
+    },
     locale: {
       ...createStore({ active: 'en' }),
       register(_ns, dicts) { dictionary = dicts.en },
       bind() { return t },
     },
     remote: {
-      $on() {},
+      $on(name, listener) { listen(name, listener) },
       session: { modelCatalog: () => Promise.resolve(catalog) },
       agentTeams: {
         async setEnabled(sessionId, enabled) {
@@ -190,16 +221,21 @@ async function boot({ platform, handleHostRequest, handleControlsRequest }) {
     sessions: {
       subagentAddress: () => undefined,
       binding(sessionId) {
-        if (!bindings.has(sessionId)) bindings.set(sessionId, {
-          sessionId,
-          session: {
-            beginSubmission: () => ({ requestId: 'fixture', abandon() {} }),
-            async prompt() { sends.push(sessionId); return { ok: true } },
-          },
-        })
-        return bindings.get(sessionId)
+        return bindingFor(sessionId)
       },
     },
+  }
+
+  /** One concrete Session binding, as `sessions.binding()` hands it to a composer. */
+  function bindingFor(sessionId) {
+    if (!bindings.has(sessionId)) bindings.set(sessionId, {
+      sessionId,
+      session: {
+        beginSubmission: () => ({ requestId: 'fixture', abandon() {} }),
+        async prompt() { sends.push(sessionId); return { ok: true } },
+      },
+    })
+    return bindings.get(sessionId)
   }
 
   const loaded = []
@@ -265,12 +301,21 @@ async function boot({ platform, handleHostRequest, handleControlsRequest }) {
 
   return {
     window, React, act, render, press, click, t, team, teamCalls, apiCalls, openers, directoryCalls, hostRequests, sends,
+    handlers, emit, connectionGeneration,
+    // Hand the Session a fresh binding object, as a re-bound composer does.
+    rebind: async (sessionId) => {
+      bindings.delete(sessionId)
+      await act(async () => {})
+    },
     submit(sessionId) {
       const { session } = ctx.sessions.binding(sessionId)
       const { requestId } = session.beginSubmission()
       return session.prompt([{ type: 'text', text: 'test' }], 'queue', undefined, requestId)
     },
-    reset: async () => { await act(async () => { handlers.get('connection/reset')() }) },
+    reset: async () => { await emit('connection/reset') },
+    // Advance the published Connection generation the way a reconnect does:
+    // `undefined` withdraws it, a number publishes a fresh `{ id }`.
+    connect: async (id) => { await act(async () => { connectionGeneration.setSnapshot(id === undefined ? undefined : { id }) }) },
     renderDraft: async (props) => { await act(async () => { root.render(h(draftPicker, props)) }) },
     failTeam: (message) => { teamError = message },
     panels: () => window.document.querySelectorAll('.t3mp-panel').length,
@@ -556,6 +601,7 @@ async function main() {
   pc.dispose()
 
   await checkHostScopedPickers()
+  await checkRemoteControlsDisplayCache()
   console.log(`\n${checks - failures} of ${checks} checks passed`)
   process.exit(failures === 0 ? 0 : 1)
 }
@@ -769,6 +815,408 @@ async function checkHostScopedPickers() {
     check('changing Host discards the previously open draft card', app.panels() === 0 && trigger() === 'Loading models…')
     await app.unmount()
     check('closing the draft panel releases both opener handles', openerRef.current === null && app.openers.size === 0)
+  } finally {
+    app.dispose()
+  }
+}
+
+/**
+ * Remote controls display cache (Zen Remote Sessions).
+ *
+ * The seat keeps the latest confirmed `contextWindow` and `speed` per remote
+ * Session in page memory, keyed by the owner epoch and route epoch the Host
+ * announced. The trigger restores those values at once, before the projection
+ * and catalog reload. The live binding GET still owns every capability,
+ * revision and write; the cache never renders a slider row and never writes.
+ *
+ * Authority arrives the way the real Host delivers it: the gateway publishes
+ * Connection generation `{ id }`, then the event stream forwards
+ * `api-session/history-owner`, `history-route` and `history-invalidated` to
+ * the listeners the plugin registered on `ctx.remote.$on`.
+ */
+async function checkRemoteControlsDisplayCache() {
+  console.log('\nRemote controls display cache:')
+  const hostId = '1234abcd'
+  const sessionA = `zr~${hostId}~session-a`
+  const sessionB = `zr~${hostId}~session-b`
+  const remoteProvider = `zr~${hostId}~deepseek`
+  const reasoner = { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'medium' }
+  const chat = { provider: 'deepseek', model: 'deepseek-chat' }
+  const catalog = { groups: [{ ...GROUPS[0], name: 'Remote DeepSeek' }], failures: [], default: reasoner, routableProviders: ['deepseek'] }
+  const controlsPath = '_dsh/zen-remote/model-controls'
+  const SPEED = { options: ['standard', 'fast', 'ultrafast'] }
+  const WINDOW = { options: [272000, 500000] }
+  /** Build one valid batch controls document; an omitted field is `undefined`. */
+  const doc = (speed, contextWindow, revision = '1') => ({
+    batch: true, revision, reasoningEffort: 'medium', efforts: ['low', 'medium', 'high'],
+    ...(speed === undefined ? {} : { speed: { ...SPEED, value: speed } }),
+    ...(contextWindow === undefined ? {} : { contextWindow: { ...WINDOW, value: contextWindow } }),
+  })
+  /** The backend's confirmed controls, per remote Session and model (the
+   *  address a GET names). Reasoner and chat on one Session answer differently. */
+  const addressKey = ({ sessionId, model }) => `${sessionId}\u0000${model}`
+  const server = new Map([
+    [addressKey({ sessionId: sessionA, model: reasoner.model }), doc('fast', 500000)],
+    [addressKey({ sessionId: sessionA, model: chat.model }), doc('ultrafast', 272000, '7')],
+    [addressKey({ sessionId: sessionB, model: chat.model }), doc('ultrafast', 272000, '7')],
+  ])
+  /** The next GET stays pending until the test releases it. */
+  let heldRead
+  /** The next GET answers with this HTTP failure instead of a document. */
+  let failure
+  const reads = []
+  const writes = []
+  const app = await boot({
+    platform: 'Win32',
+    connection: true,
+    async handleHostRequest(request) {
+      return Response.json({ ok: true, value: request.operation === 'modelCatalog' ? catalog : { favorites: [] } })
+    },
+    async handleControlsRequest(url, request) {
+      if (!new URL(url, 'http://localhost/').pathname.endsWith(controlsPath)) return new Response('Not found', { status: 404 })
+      if (request.method !== 'GET') {
+        writes.push(JSON.parse(request.body))
+        return Response.json({ ok: false, error: 'fixture refuses writes' }, { status: 500 })
+      }
+      const address = Object.fromEntries(new URL(url, 'http://localhost/').searchParams)
+      reads.push(address)
+      if (failure !== undefined) {
+        const reply = failure
+        failure = undefined
+        return Response.json(reply.body, { status: reply.status })
+      }
+      if (heldRead !== undefined) await heldRead.promise
+      return Response.json({ ok: true, value: server.get(addressKey(address)) })
+    },
+  })
+  const query = selector => app.window.document.querySelector(selector)
+  const trigger = () => app.triggers()[0]
+  const shown = () => ({
+    label: trigger()?.querySelector('.t3mp-trigger-label')?.textContent,
+    window: trigger()?.querySelector('[data-t3mp-window]')?.getAttribute('data-t3mp-window') ?? null,
+    speed: trigger()?.querySelector('[data-t3mp-speed]')?.getAttribute('data-t3mp-speed') ?? null,
+  })
+  const readsFor = sessionId => reads.filter(read => read.sessionId === sessionId).length
+  const sliders = () => [...app.window.document.querySelectorAll('[data-t3mp-control]')]
+    .map(node => `${node.dataset.t3mpControl}=${node.getAttribute('aria-valuetext')}${node.getAttribute('aria-disabled') === 'true' ? ' (disabled)' : ''}`)
+  /** Let every pending fetch, promise and effect settle before asserting. */
+  const settle = async () => {
+    for (let index = 0; index < 6; index++) await app.act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  }
+  const owner = ownerEpoch => app.emit('api-session/history-owner', { ownerEpoch, supportsHistoryWindowStart: true })
+  const route = (routeEpoch, available = true) => app.emit('api-session/history-route', { serverId: hostId, routeEpoch, available })
+  const refresh = async () => { await app.emit('llm/adapters-updated'); await settle() }
+  /** Publish a new confirmed document for one address, then refresh the picker. */
+  const serve = (sessionId, model, document) => { server.set(addressKey({ sessionId, model }), document); return refresh() }
+  const projections = new Map()
+  const storeFor = (sessionId) => {
+    if (!projections.has(sessionId)) projections.set(sessionId, createStore(undefined))
+    return projections.get(sessionId)
+  }
+  /** Publish the Session's model projection; `undefined` is "history not loaded yet". */
+  const project = async (sessionId, selection) => {
+    const next = selection === undefined ? undefined : { next: { ...selection, provider: remoteProvider }, lastUsed: null }
+    await app.act(async () => { storeFor(sessionId).setSnapshot(next) })
+    await settle()
+  }
+  const mount = async (sessionId) => {
+    const projection = storeFor(sessionId)
+    await app.render(1, {
+      sessionId, composerId: `composer-${sessionId}`,
+      useProjection: name => (name === 'agentTeam' ? { enabled: false }
+        : app.React.useSyncExternalStore(projection.subscribe, projection.getSnapshot)),
+    })
+    await settle()
+  }
+  const open = async () => { await app.click(trigger()); await settle() }
+  const close = async () => { await app.click(trigger()); await settle() }
+  const isShown = (label, window, speed) => {
+    const state = shown()
+    return state.label === label && state.window === window && state.speed === speed
+  }
+  const detail = () => JSON.stringify(shown())
+
+  try {
+    await app.connect(1)
+    await owner('peer-1')
+
+    // ---- Cold open --------------------------------------------------------
+    await mount(sessionA)
+    check('a cold open with no projection shows no model and reads nothing', isShown('Select model', null, null) && reads.length === 0)
+    await open()
+    check('a cold open without a route grant renders no control rows and no error',
+      app.panels() === 1 && query('[data-t3mp-control]') === null && query('.t3mp-panel [role="alert"]') === null)
+    await close()
+    check('opening cold did not read or write', reads.length === 0 && writes.length === 0)
+
+    // ---- Projection + route -> one live read ----------------------------
+    await route('epoch-1')
+    await project(sessionA, reasoner)
+    check('the projection names the model and the binding reads its controls once',
+      isShown('DeepSeek Reasoner', '500000', 'fast') && readsFor(sessionA) === 1
+      && reads[0].provider === remoteProvider && reads[0].model === reasoner.model)
+    check('the read is the same-origin bridge GET and nothing is persisted',
+      app.apiCalls.at(-1).method === 'GET' && app.apiCalls.at(-1).url.includes(controlsPath)
+      && app.window.localStorage.length === 0 && app.window.sessionStorage.length === 0)
+    await open()
+    check('a bound picker shows the live slider rows', JSON.stringify(sliders()) === JSON.stringify([
+      'effort=Medium', 'speed=Fast', 'contextWindow=500000 tokens',
+    ]))
+    await close()
+
+    // ---- Trigger-only fallback (projection undefined) --------------------
+    // Opening the bound picker issued its warm refresh; dropping the
+    // projection afterwards must not add a read.
+    const readsBeforeUnload = readsFor(sessionA)
+    await project(sessionA, undefined)
+    check('without a projection the trigger restores the last confirmed model and values',
+      isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+    check('the fallback reads nothing', readsFor(sessionA) === readsBeforeUnload)
+    await open()
+    check('the fallback renders no rows, no loading status, no error and writes nothing',
+      app.panels() === 1 && query('[data-t3mp-control]') === null && query('.t3mp-status') === null
+      && query('.t3mp-panel [role="alert"]') === null && writes.length === 0)
+    await close()
+
+    // ---- A -> B -> A with a changed binding ------------------------------
+    await mount(sessionB)
+    await project(sessionB, chat)
+    check('Session B reads its own controls', isShown('DeepSeek Chat', '272000', 'ultrafast') && readsFor(sessionB) === 1, detail())
+    const readsA = readsFor(sessionA)
+    const readsB = readsFor(sessionB)
+    await app.rebind(sessionA)
+    await project(sessionA, undefined)
+    await mount(sessionA)
+    check('A restores its own values at once under a new binding, without a read',
+      isShown('DeepSeek Reasoner', '500000', 'fast') && readsFor(sessionA) === readsA && readsFor(sessionB) === readsB, detail())
+    check('the restored trigger carries no slider rows while closed', app.panels() === 0)
+    await project(sessionA, reasoner)
+    check('the background GET runs once the actual model is known again', readsFor(sessionA) === readsA + 1
+      && isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+
+    // ---- The cache follows fresh confirmed answers ----------------------
+    await serve(sessionA, reasoner.model, doc('ultrafast', 272000, '2'))
+    check('a changed confirmed value updates the trigger', isShown('DeepSeek Reasoner', '272000', 'ultrafast'))
+    await project(sessionA, undefined)
+    check('the fallback keeps the latest confirmed value', isShown('DeepSeek Reasoner', '272000', 'ultrafast'))
+
+    await project(sessionA, reasoner)
+    await serve(sessionA, reasoner.model, doc(undefined, 272000, '3'))
+    check('a fresh answer without speed drops speed from the trigger', isShown('DeepSeek Reasoner', '272000', null), detail())
+    await project(sessionA, undefined)
+    check('the fallback clears the missing field per field', isShown('DeepSeek Reasoner', '272000', null), detail())
+
+    await project(sessionA, reasoner)
+    await serve(sessionA, reasoner.model, doc(undefined, undefined, '4'))
+    check('an answer without window or speed clears both', isShown('DeepSeek Reasoner', null, null), detail())
+    await project(sessionA, undefined)
+    check('the empty answer also deletes the fallback model entry', isShown('Select model', null, null), detail())
+
+    // ---- Late reads cannot repopulate an old session or model ----------
+    await project(sessionA, reasoner)
+    await serve(sessionA, reasoner.model, doc('fast', 500000, '5'))
+    await project(sessionA, undefined)
+    check('the refilled cache restores again', isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+    // Hold the read for chat and drop the projection again: the fallback must
+    // still name reasoner, and chat's pending answer must not relabel it.
+    heldRead = Promise.withResolvers()
+    await project(sessionA, chat)
+    check('a fresh mismatch shows the new model without the old model\'s cached values',
+      isShown('DeepSeek Chat', null, null), detail())
+    server.set(addressKey({ sessionId: sessionA, model: chat.model }), doc('ultrafast', 272000, '6'))
+    heldRead.resolve()
+    heldRead = undefined
+    await settle()
+    check('the held read lands on chat once answered', isShown('DeepSeek Chat', '272000', 'ultrafast'), detail())
+    await project(sessionA, undefined)
+    check('the fallback now names chat with chat\'s confirmed values', isShown('DeepSeek Chat', '272000', 'ultrafast'), detail())
+    // A read for reasoner is in flight when the projection moves to chat; its
+    // late answer must neither relabel the trigger nor overwrite chat's entry.
+    await project(sessionA, reasoner)
+    check('reasoner reads its own live values', isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+    heldRead = Promise.withResolvers()
+    const readsBeforeLate = readsFor(sessionA)
+    await app.emit('llm/adapters-updated')
+    await settle()
+    server.set(addressKey({ sessionId: sessionA, model: reasoner.model }), doc('standard', 272000, '9'))
+    await project(sessionA, chat)
+    check('the projection moves to chat while reasoner\'s read is pending', isShown('DeepSeek Chat', '272000', 'ultrafast'), detail())
+    heldRead.resolve()
+    heldRead = undefined
+    await settle()
+    check('a late read for the previous model cannot relabel the trigger or its cache',
+      readsFor(sessionA) === readsBeforeLate + 2 && isShown('DeepSeek Chat', '272000', 'ultrafast'), detail())
+
+    // ---- Route and owner announcements ----------------------------------
+    // Reset reasoner's confirmed document so the grant checks below read
+    // explicit values rather than whatever the late-read sequence left.
+    server.set(addressKey({ sessionId: sessionA, model: reasoner.model }), doc('fast', 500000, '10'))
+    await project(sessionA, undefined)
+    const beforeRepeat = reads.length
+    await route('epoch-1')
+    await owner('peer-1')
+    await settle()
+    check('repeating the same route and owner keeps the cache and reads nothing',
+      isShown('DeepSeek Chat', '272000', 'ultrafast') && reads.length === beforeRepeat)
+    await owner('peer-2')
+    check('a new owner epoch clears every retained value', isShown('Select model', null, null), detail())
+    await owner('peer-1')
+    await route('epoch-1')
+    await project(sessionA, reasoner)
+    await project(sessionA, undefined)
+    check('a re-announced owner and route refill through the live read', isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+
+    // Withdrawal: with the projection undefined there is no entry and so no
+    // GET; with it active the binding still reads, but the display stays bare.
+    let readsAtEvent = readsFor(sessionA)
+    await route('epoch-1', false)
+    check('withdrawing the route clears the retained values without a read', isShown('Select model', null, null)
+      && readsFor(sessionA) === readsAtEvent, detail())
+    await project(sessionA, reasoner)
+    check('after a withdrawal the projection still triggers one operational read whose labels stay hidden',
+      readsFor(sessionA) === readsAtEvent + 1 && isShown('DeepSeek Reasoner', null, null), detail())
+    await open()
+    check('the withdrawn picker shows live rows from that read but no error', JSON.stringify(sliders()) === JSON.stringify([
+      'effort=Medium', 'speed=Fast', 'contextWindow=500000 tokens',
+    ]) && query('.t3mp-panel [role="alert"]') === null, JSON.stringify(sliders()))
+    await close()
+    await project(sessionA, undefined)
+    check('no cache was retained from a read under a withdrawn route', isShown('Select model', null, null), detail())
+
+    // A new epoch is a fresh grant: the next read refills the cache.
+    await route('epoch-2')
+    readsAtEvent = readsFor(sessionA)
+    await project(sessionA, reasoner)
+    check('a replacement epoch is a new grant and reads again', readsFor(sessionA) === readsAtEvent + 1
+      && isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+    await project(sessionA, undefined)
+    check('the new grant retains the confirmed values', isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+    await route('epoch-2', false)
+    await route('epoch-3')
+    await settle()
+    check('a replaced route clears the retained values', isShown('Select model', null, null), detail())
+    readsAtEvent = readsFor(sessionA)
+    await project(sessionA, reasoner)
+    check('epoch-3 reads and shows again', readsFor(sessionA) === readsAtEvent + 1
+      && isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+    await project(sessionA, undefined)
+    check('epoch-3 retains the fallback', isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+
+    // history-invalidated fences only the current route epoch.
+    await app.emit('api-session/history-invalidated', { serverId: hostId, routeEpoch: 'stale', sessionId: sessionA })
+    check('an invalidation with a stale route epoch is ignored', isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+    await app.emit('api-session/history-invalidated', { serverId: hostId, routeEpoch: 'epoch-3', sessionId: sessionB })
+    check('an invalidation withdraws the whole Host route for the display cache', isShown('Select model', null, null), detail())
+    await app.emit('api-session/history-invalidated', { serverId: hostId, routeEpoch: 'epoch-3', sessionId: sessionA })
+    check('an invalidation on the current route clears this Session', isShown('Select model', null, null), detail())
+    readsAtEvent = readsFor(sessionA)
+    await project(sessionA, chat)
+    check('after an invalidation the GET runs but the labels stay hidden until a new route',
+      readsFor(sessionA) === readsAtEvent + 1 && isShown('DeepSeek Chat', null, null), detail())
+    await route('epoch-4')
+    readsAtEvent = readsFor(sessionA)
+    await project(sessionA, reasoner)
+    check('a new route after the invalidation reads and shows again', readsFor(sessionA) === readsAtEvent + 1
+      && isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+
+    // ---- Authorization loss --------------------------------------------
+    await project(sessionA, undefined)
+    check('present before the rejection', isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+    await app.emit('connection/authentication-rejected', { generation: 1 })
+    check('an authentication rejection clears the retained values', isShown('Select model', null, null), detail())
+    readsAtEvent = readsFor(sessionA)
+    await project(sessionA, reasoner)
+    check('after a rejection the GET still runs but its labels stay hidden', readsFor(sessionA) === readsAtEvent + 1
+      && isShown('DeepSeek Reasoner', null, null), detail())
+    await owner('peer-9')
+    await route('epoch-9')
+    await project(sessionA, undefined)
+    check('a rejected generation ignores later owner and route announcements', isShown('Select model', null, null), detail())
+
+    await app.connect(undefined)
+    await app.connect(2)
+    await owner('peer-3')
+    await route('epoch-4')
+    await project(sessionA, reasoner)
+    await project(sessionA, undefined)
+    check('a new generation with a fresh owner and route restores the cache', isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+    await app.emit('connection/history-authorization-ended', { generation: 2 })
+    check('history authorization ending clears the retained values', isShown('Select model', null, null), detail())
+    await owner('peer-5')
+    await route('epoch-5')
+    await project(sessionA, reasoner)
+    check('an ended generation refuses new owner and route grants', isShown('DeepSeek Reasoner', null, null), detail())
+
+    // ---- Removal and authorization-type read failures ------------------
+    // A reconnect publishes generation 3, on which grants are accepted again.
+    await app.connect(undefined)
+    await app.connect(3)
+    await owner('peer-4')
+    await route('epoch-6')
+    await project(sessionA, reasoner)
+    await project(sessionA, undefined)
+    check('the next generation with a fresh owner and route refills the cache', isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+    await app.emit('api-session/removed', sessionA)
+    check('removing the Session forgets its entry', isShown('Select model', null, null), detail())
+    readsAtEvent = readsFor(sessionA)
+    await project(sessionA, reasoner)
+    check('after removal the read runs under the still-valid grant and refills', readsFor(sessionA) === readsAtEvent + 1
+      && isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+
+    // A Host-route failure on the read withdraws the route's display.
+    await project(sessionA, reasoner)
+    failure = { status: 403, body: { ok: false, error: { code: 'remote-binding-changed' } } }
+    await refresh()
+    check('a binding-changed read hides the display labels', shown().window === null && shown().speed === null, detail())
+    await project(sessionA, undefined)
+    check('a binding-changed read clears the Host route grant', isShown('Select model', null, null), detail())
+    // A Session-scoped denial forgets only this Session and keeps the route.
+    await route('epoch-7')
+    await project(sessionA, reasoner)
+    await project(sessionA, undefined)
+    check('refilled under epoch-7', isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+    await project(sessionA, reasoner)
+    failure = { status: 409, body: { ok: false, error: { code: 'session-not-shared' } } }
+    await refresh()
+    check('a not-shared read hides this Session\'s labels', shown().window === null && shown().speed === null, detail())
+    await project(sessionA, undefined)
+    check('a not-shared read forgets only this Session', isShown('Select model', null, null), detail())
+    await project(sessionA, reasoner)
+    await refresh()
+    check('a later successful read under the same grant shows the live labels again',
+      isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+    await project(sessionA, undefined)
+    check('and refills the retained entry', isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+    await project(sessionA, reasoner)
+    failure = { status: 403, body: { ok: false, error: 'not-shared' } }
+    await refresh()
+    check('a Host 403 with a plain not-shared error hides this Session\'s labels', shown().window === null, detail())
+    await project(sessionA, undefined)
+    check('and forgets this Session', isShown('Select model', null, null), detail())
+
+    // ---- A legacy Host without history routes ---------------------------
+    // No `api-session/history-route` ever arrives: live labels come from the
+    // GET alone, a temporary offline answer hides them, and the next
+    // successful GET restores them.
+    await app.connect(undefined)
+    await app.connect(4)
+    await mount(sessionB)
+    await project(sessionB, chat)
+    check('without any route grant the plain GET still shows the live labels', isShown('DeepSeek Chat', '272000', 'ultrafast'), detail())
+    failure = { status: 503, body: { ok: false, error: { code: 'remote-offline' } } }
+    await refresh()
+    check('a temporary offline answer hides the labels', isShown('DeepSeek Chat', null, null), detail())
+    await refresh()
+    check('the next successful GET restores them without a history-route', isShown('DeepSeek Chat', '272000', 'ultrafast'), detail())
+    await project(sessionB, undefined)
+    check('a legacy Host retains nothing as a fallback grant', isShown('Select model', null, null), detail())
+
+    // ---- The cache never enables a write -------------------------------
+    check('the display cache never wrote controls', writes.length === 0)
+    check('the cache stayed in page memory', app.window.localStorage.length === 0 && app.window.sessionStorage.length === 0)
+    check('every read addressed its own Session and the Host provider',
+      reads.every(read => (read.sessionId === sessionA || read.sessionId === sessionB) && read.provider === remoteProvider))
+    await app.unmount()
   } finally {
     app.dispose()
   }
