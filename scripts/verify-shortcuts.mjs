@@ -18,11 +18,14 @@
  *
  *   npm install --no-save react react-dom jsdom
  *   node scripts/verify-shortcuts.mjs
+ *   node scripts/verify-shortcuts.mjs --baseline-remote-trigger
  *
  * Exits 0 when every check passes, 1 otherwise.
  */
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 
 const require = createRequire(import.meta.url)
 const CLIENT = new URL('../client.js', import.meta.url)
@@ -95,7 +98,7 @@ const GROUPS = [
 const CURRENT = { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'medium' }
 
 /** Boot a page, load the real client half, and hand back what a check needs. */
-async function boot({ platform, handleHostRequest, handleControlsRequest, connection = false }) {
+async function boot({ platform, handleHostRequest, handleControlsRequest, connection = false, clientSource }) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'http://localhost/',
     pretendToBeVisual: true,
@@ -240,7 +243,7 @@ async function boot({ platform, handleHostRequest, handleControlsRequest, connec
 
   const loaded = []
   window.__ModuleLoader__ = { load: (definition) => { loaded.push(definition) } }
-  new Function(readFileSync(CLIENT, 'utf8'))()
+  new Function(clientSource ?? readFileSync(CLIENT, 'utf8'))()
 
   const definition = loaded.find(entry => entry.id === 'dsh-t3-model-picker')
   if (definition === undefined) throw new Error('client.js did not register its module')
@@ -602,8 +605,7 @@ async function main() {
 
   await checkHostScopedPickers()
   await checkRemoteControlsDisplayCache()
-  console.log(`\n${checks - failures} of ${checks} checks passed`)
-  process.exit(failures === 0 ? 0 : 1)
+  await checkRemoteTriggerPresentation()
 }
 
 async function checkHostScopedPickers() {
@@ -614,7 +616,7 @@ async function checkHostScopedPickers() {
   const first = { provider: 'deepseek', model: CURRENT.model, reasoningEffort: 'medium' }
   const next = { provider: 'deepseek', model: 'deepseek-chat' }
   const remoteGroups = [{ ...GROUPS[0], name: 'Remote DeepSeek' }]
-  const catalog = { groups: remoteGroups, failures: [], default: first, routableProviders: ['deepseek'] }
+  const catalog = { groups: remoteGroups, failures: [], default: { ...first, reasoningEffort: 'high' }, routableProviders: ['deepseek'] }
   const localGroups = [...GROUPS, { id: `zr~${hostId}~deepseek`, name: 'Virtual group', models: GROUPS[0].models }]
   let favorites = [first]
   let offline = false
@@ -656,7 +658,8 @@ async function checkHostScopedPickers() {
       query('[data-t3mp-rail^="zr~"]') === null && trigger() === 'DeepSeek Reasoner')
     const beforeRemote = app.apiCalls.length
     await app.render(1, props)
-    check('a blank remote Session shows its own catalog default', trigger() === 'DeepSeek Reasoner')
+    check('a blank remote Session shows its own catalog default, including its explicit effort',
+      trigger() === 'DeepSeek Reasoner' && query('.t3mp-trigger-effort')?.textContent === 'High')
     await open()
     check('the remote pane has only the original provider and target favorites',
       query('[data-t3mp-rail="deepseek"]')?.getAttribute('aria-label') === 'deepseek' && query('[data-t3mp-rail="openai"]') === null
@@ -722,7 +725,7 @@ async function checkHostScopedPickers() {
     const openerRef = { current: null }
     const choices = []
     const stars = []
-    const draft = { hostId, catalog, selection: null, openerRef, onSelect: value => choices.push(value),
+    const draft = { hostId, catalog: { ...catalog, default: first }, selection: null, openerRef, onSelect: value => choices.push(value),
       favorites: [], setFavorite: value => stars.push(value) }
     const beforeDraft = app.apiCalls.length
     await app.renderDraft({ ...draft, catalog: null })
@@ -1222,4 +1225,238 @@ async function checkRemoteControlsDisplayCache() {
   }
 }
 
-await main()
+/** Exercise the same controlled remount against the working client or 3fe2447. */
+async function checkRemoteTriggerPresentation(clientSource) {
+  const baseline = clientSource !== undefined
+  console.log(`\nRemote trigger presentation (${baseline ? '3fe2447' : 'working client'}):`)
+  const hostId = '1234abcd'
+  const sessionA = `zr~${hostId}~a`
+  const sessionB = `zr~${hostId}~b`
+  const provider = `zr~${hostId}~deepseek`
+  const other = { provider: 'deepseek', model: 'deepseek-chat' }
+  const catalog = { groups: [GROUPS[0]], failures: [], default: CURRENT, routableProviders: ['deepseek'] }
+  const catalogs = []
+  const controls = []
+  const replies = []
+  const reply = (requests, address) => {
+    const gate = Promise.withResolvers()
+    const request = { ...address, ...gate }
+    requests.push(request)
+    replies.push(request)
+    return gate.promise
+  }
+  const app = await boot({
+    platform: 'Win32', connection: true, clientSource,
+    handleHostRequest({ operation, sessionId }) {
+      if (operation === 'modelCatalog') return reply(catalogs, { sessionId })
+      if (operation === 'getFavorites') return Response.json({ ok: true, value: { favorites: [] } })
+      throw new Error(`Unexpected Host operation: ${operation}`)
+    },
+    handleControlsRequest(url, request) {
+      const address = new URL(url, 'http://localhost/')
+      if (request.method !== 'GET' || address.pathname !== '/_dsh/zen-remote/model-controls') {
+        throw new Error(`Unexpected controls request: ${request.method} ${address.pathname}`)
+      }
+      return reply(controls, Object.fromEntries(address.searchParams))
+    },
+  })
+  const projections = new Map([sessionA, sessionB].map(sessionId => [sessionId, createStore(undefined)]))
+  const project = (sessionId, selection) => app.act(() => {
+    projections.get(sessionId).setSnapshot(selection === undefined ? undefined : {
+      next: { ...selection, provider }, lastUsed: null,
+    })
+  })
+  const mount = sessionId => {
+    const store = projections.get(sessionId)
+    return app.render(1, {
+      sessionId, composerId: `composer-${sessionId}`,
+      useProjection: name => name === 'agentTeam' ? { enabled: false }
+        : app.React.useSyncExternalStore(store.subscribe, store.getSnapshot),
+    })
+  }
+  const answer = (request, value) => app.act(async () => {
+    request.resolve(Response.json({ ok: true, value }))
+  })
+  const answerCatalog = sessionId => {
+    const request = catalogs.at(-1)
+    if (request?.sessionId !== sessionId) throw new Error(`Missing catalog request for ${sessionId}`)
+    return answer(request, catalog)
+  }
+  const answerControls = (sessionId, { model, reasoningEffort }, window, speed, request = controls.at(-1)) => {
+    if (request?.sessionId !== sessionId || request?.model !== model || request?.provider !== provider) {
+      throw new Error(`Missing controls GET for ${sessionId}/${model}`)
+    }
+    return answer(request, {
+      batch: true, revision: '1', reasoningEffort: reasoningEffort ?? null, efforts: ['low', 'medium', 'high'],
+      contextWindow: { options: [272000, 500000], value: window },
+      speed: { options: ['standard', 'fast', 'ultrafast'], value: speed },
+    })
+  }
+  const nodes = new WeakMap()
+  let lastId = 0
+  const id = node => {
+    if (!nodes.has(node)) nodes.set(node, ++lastId)
+    return nodes.get(node)
+  }
+  // jsdom has no pixel layout. Record the actual button and direct child identities
+  // as well as the children that contribute text, badges and icons to its width.
+  const frame = (stage) => {
+    const node = app.triggers()[0]
+    const children = [...node.children]
+    const presentation = {
+      text: node.textContent, aria: node.getAttribute('aria-label'), title: node.title,
+      children: children.map(child => [child.getAttribute('class'), child.textContent,
+        ...['data-t3mp-logo', 'data-t3mp-window', 'data-t3mp-speed'].map(name => child.getAttribute(name))]),
+    }
+    const snapshot = { ...presentation, button: id(node), childIds: children.map(id) }
+    console.log(`       ${stage}: ${JSON.stringify(snapshot)}`)
+    return { snapshot, presentation }
+  }
+  const same = (left, right) => JSON.stringify(left) === JSON.stringify(right)
+  const equalVisit = (settled, initial, ...updates) => updates.every(frame => same(frame.snapshot, initial.snapshot))
+    && same(initial.presentation, settled.presentation)
+  const modelWithControls = 'DeepSeek ReasonerMedium500K'
+  // A batch GET can confirm a different effort than the selection projection.
+  const projectedA = { ...CURRENT, reasoningEffort: 'low' }
+  try {
+    await app.connect(1)
+    await app.emit('api-session/history-owner', { ownerEpoch: 'peer', supportsHistoryWindowStart: true })
+    await app.emit('api-session/history-route', { serverId: hostId, routeEpoch: 'route', available: true })
+
+    await mount(sessionA)
+    const cold = frame('A cold, all responses held')
+    check('cold A has no cached model, effort or controls and made no controls GET',
+      cold.snapshot.text === 'Loading models…' && cold.snapshot.aria === 'Loading models…' && controls.length === 0)
+    await answerCatalog(sessionA)
+    frame('A cold, catalog only')
+    await project(sessionA, projectedA)
+    frame('A cold, catalog and projection')
+    await answerControls(sessionA, CURRENT, 500000, 'fast')
+    const settledA = frame('A primed, all responses')
+    check('catalog, projection and live controls establish the full trigger', settledA.snapshot.text === modelWithControls
+      && settledA.snapshot.aria === 'Select model, current DeepSeek Reasoner, reasoning effort Medium · Context window 500000 tokens · Speed Fast · deepseek')
+
+    await mount(sessionB)
+    const coldB = frame('B cold, A primed')
+    check('B cannot inherit A’s model, effort or controls', coldB.snapshot.text === cold.snapshot.text
+      && coldB.snapshot.aria === cold.snapshot.aria && coldB.snapshot.button !== settledA.snapshot.button)
+    await project(sessionB, other)
+    const projectedB = frame('B cold, projection first')
+    check('B without a catalog shows only its own raw model ID', projectedB.snapshot.text === 'deepseek/deepseek-chat')
+    await answerCatalog(sessionB)
+    await answerControls(sessionB, other, 272000, 'ultrafast')
+    const settledB = frame('B primed, all responses')
+    check('B has its own confirmed model and controls', settledB.snapshot.text === 'DeepSeek Chat272K')
+
+    await project(sessionA, undefined)
+    await app.rebind(sessionA)
+    const readsBeforeReturn = controls.length
+    await mount(sessionA)
+    const initial = frame('A return, all responses held')
+    check('returning A mounts a new trigger and the cached display issues no GET on its own',
+      initial.snapshot.button !== settledA.snapshot.button && initial.snapshot.button !== settledB.snapshot.button
+      && controls.length === readsBeforeReturn)
+    await project(sessionA, projectedA)
+    const projected = frame('A return, matching projection first')
+    await answerControls(sessionA, CURRENT, 500000, 'fast')
+    const controlled = frame('A return, equal controls second')
+    await answerCatalog(sessionA)
+    const catalogued = frame('A return, equal catalog last')
+    const returnFrames = [initial, projected, controlled, catalogued]
+    check('button identity is stable within the mounted return visit',
+      returnFrames.every(frame => frame.snapshot.button === initial.snapshot.button))
+    if (baseline) {
+      check('3fe2447 reproduces raw provider/model 500K before Catalog adds the name and Medium',
+        initial.snapshot.text === 'deepseek/deepseek-reasoner500K'
+        && initial.snapshot.aria === 'Select model, current deepseek/deepseek-reasoner · Context window 500000 tokens · Speed Fast'
+        && same(initial.snapshot, projected.snapshot) && same(initial.snapshot, controlled.snapshot)
+        && same(catalogued.presentation, settledA.presentation))
+      check('the baseline inserts an effort child without replacing the trigger or its other children',
+        catalogued.snapshot.children[2][0] === 't3mp-trigger-effort'
+        && !initial.snapshot.childIds.includes(catalogued.snapshot.childIds[2])
+        && same(initial.snapshot.childIds, catalogued.snapshot.childIds.filter((_, index) => index !== 2)))
+      return
+    }
+    check('equal return preserves visible text, aria-label, title, child structure and child identity at every stage',
+      equalVisit(settledA, initial, projected, controlled, catalogued))
+
+    // Reverse the catalog/controls order on another warm visit. Keep A's
+    // binding read pending across a real model change and answer it last.
+    await project(sessionA, undefined)
+    await mount(sessionB)
+    const warmB = frame('B return, catalog and controls held')
+    await answerCatalog(sessionB)
+    const cataloguedB = frame('B return, catalog first')
+    await answerControls(sessionB, other, 272000, 'ultrafast')
+    const controlledB = frame('B return, controls last')
+    check('returning B restores B’s own stable presentation', equalVisit(settledB, warmB, cataloguedB, controlledB))
+    await app.rebind(sessionA)
+    await mount(sessionA)
+    const beforeCatalog = frame('A return again, all responses held')
+    await answerCatalog(sessionA)
+    const beforeProjection = frame('A return again, equal catalog first')
+    await project(sessionA, projectedA)
+    const beforeControls = frame('A return again, matching projection second')
+    check('catalog arriving first preserves the same trigger throughout a warm visit',
+      equalVisit(settledA, beforeCatalog, beforeProjection, beforeControls))
+    const staleControls = controls.at(-1)
+    const high = { ...CURRENT, reasoningEffort: 'high' }
+    await project(sessionA, high)
+    const changedEffort = frame('A effort changes to High, controls held')
+    check('an explicit effort change replaces Medium and retains same-model indicators',
+      changedEffort.snapshot.text === 'DeepSeek ReasonerHigh500K' && changedEffort.snapshot.aria.includes('reasoning effort High')
+      && changedEffort.snapshot.button === beforeControls.snapshot.button
+      && same(changedEffort.snapshot.childIds, beforeControls.snapshot.childIds))
+    await project(sessionA, other)
+    const changedModel = frame('A model changes to Chat, both reads held')
+    check('a real model change immediately drops the previous model’s effort and controls',
+      changedModel.snapshot.text === 'DeepSeek Chat' && changedModel.snapshot.aria === 'Select model, current DeepSeek Chat · deepseek'
+      && changedModel.snapshot.button === beforeCatalog.snapshot.button)
+    await answerControls(sessionA, other, 272000, 'ultrafast')
+    const afterModelControls = frame('A new model’s controls arrive first')
+    await answerControls(sessionA, CURRENT, 500000, 'fast', staleControls)
+    const afterStaleControls = frame('A previous model’s controls arrive last')
+    check('the late controls answer for the old model cannot change any part of the new trigger',
+      afterModelControls.snapshot.text === 'DeepSeek Chat272K' && same(afterStaleControls.snapshot, afterModelControls.snapshot))
+
+    // Revoke authorization while warm, with a same-address GET already in flight.
+    await project(sessionA, undefined)
+    await mount(sessionB)
+    await app.rebind(sessionA)
+    await mount(sessionA)
+    const beforeRevocation = frame('A before authorization rejection')
+    await project(sessionA, other)
+    await app.emit('connection/authentication-rejected', { generation: 1 })
+    const rejected = frame('A authorization rejected, projection still present')
+    await answerControls(sessionA, other, 272000, 'ultrafast')
+    const rejectedAfterControls = frame('A authorization rejected, delayed controls arrive')
+    check('authorization rejection removes retained presentation and fences the pending GET',
+      beforeRevocation.snapshot.text === 'DeepSeek Chat272K' && rejected.snapshot.text === 'deepseek/deepseek-chat'
+      && rejected.snapshot.aria === 'Select model, current deepseek/deepseek-chat'
+      && same(rejectedAfterControls.snapshot, rejected.snapshot))
+    await project(sessionA, undefined)
+    await mount(sessionB)
+    await project(sessionB, undefined)
+    const afterRejectionB = frame('B after connection-wide rejection, all responses held')
+    check('the rejected generation cannot restore another Session’s retained presentation',
+      afterRejectionB.snapshot.text === 'Loading models…' && afterRejectionB.snapshot.aria === 'Loading models…')
+    check('the presentation fixture only reads catalog, favorites and controls and never submits',
+      app.hostRequests.every(({ operation }) => operation === 'modelCatalog' || operation === 'getFavorites')
+      && app.apiCalls.every(({ url, method }) => !url.includes('/model-controls') || method === 'GET') && app.sends.length === 0)
+  } finally {
+    await app.unmount()
+    for (const request of replies) request.resolve(new Response('Fixture finished', { status: 503 }))
+    app.dispose()
+  }
+}
+
+if (process.argv.includes('--baseline-remote-trigger')) {
+  const source = execFileSync('git', ['show', '3fe2447:client.js'], {
+    cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8',
+  })
+  await checkRemoteTriggerPresentation(source)
+} else {
+  await main()
+}
+console.log(`\n${checks - failures} of ${checks} checks passed`)
+process.exitCode = failures === 0 ? 0 : 1

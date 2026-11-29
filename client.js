@@ -987,14 +987,26 @@ window.__ModuleLoader__.load({
           const entry = entries.get(sessionId)
           return entry !== undefined && entry.grant === grant(sessionId) ? entry : undefined
         },
+        rememberLabel(sessionId, expected, label) {
+          if (expected === undefined || entries.get(sessionId) !== expected || expected.grant !== grant(sessionId)) return
+          const previous = expected.label
+          if (previous?.name === label.name && previous?.reasoning === label.reasoning && previous?.effort === label.effort
+            && previous?.projectedEffort === label.projectedEffort) return
+          // Keep the identity of the controls confirmation for in-flight saves.
+          expected.label = label
+          notify()
+        },
         confirm(address, currentGrant, confirmed) {
           const { sessionId, provider, model } = address
           if (currentGrant === undefined || currentGrant !== grant(sessionId) || confirmed === SESSION_INACTIVE) return
           const window = confirmed?.contextWindow?.value
           const speed = confirmed?.speed?.value
           if (window === undefined && speed === undefined) { forget(sessionId); return }
+          const original = provider.slice(REMOTE_PROVIDER.exec(provider)[0].length)
+          const previous = entries.get(sessionId)
+          const label = previous?.provider === original && previous.model === model ? previous.label : undefined
           entries.delete(sessionId)
-          entries.set(sessionId, { provider: provider.slice(REMOTE_PROVIDER.exec(provider)[0].length), model, window, speed, grant: currentGrant })
+          entries.set(sessionId, { provider: original, model, window, speed, grant: currentGrant, label })
           // Insertion order tracks the most recently confirmed sessions.
           if (entries.size > MAX_REMOTE_DISPLAY_ENTRIES) entries.delete(entries.keys().next().value)
           notify()
@@ -1018,6 +1030,7 @@ window.__ModuleLoader__.load({
       const confirm = (entry, confirmed, scope, saved = false) => {
         entry.confirmed = confirmed
         entry.confirmedAuthority = scope?.authority
+        entry.confirmedProjectionEffort = scope?.projectedEffort
         entry.displayRejected = false
         if (scope?.current()) remoteDisplay.confirm(entry.address, scope.grant, confirmed)
         else if (saved && scope?.authorized() && scope.cached !== undefined
@@ -1643,6 +1656,10 @@ window.__ModuleLoader__.load({
         if (previous !== undefined && (projection !== undefined || selectedProvider !== undefined)
           && (previous.provider !== selectedProvider || previous.model !== selectedModel)) remoteDisplay.forget(sessionId)
       }, [projection, remoteDisplay, selectedModel, selectedProvider, sessionId])
+      const projectedEffort = boundSelection?.reasoningEffort
+      const rememberLabel = useCallback((expected, label) => {
+        if (address !== null && isAddressCurrent(address)) remoteDisplay.rememberLabel(sessionId, expected, label)
+      }, [address, isAddressCurrent, remoteDisplay, sessionId])
       const remoteControls = useMemo(() => ({ address, isAddressCurrent, authority, grant, remoteDisplay }), [address, authority, grant, isAddressCurrent, remoteDisplay])
       const applySelection = useCallback((selection, waitForControls, isCurrent) => {
         const token = lifetime.current
@@ -1677,7 +1694,7 @@ window.__ModuleLoader__.load({
       }, [backend])
       return h(ModelPicker, {
         ...props, sessionId, locked, available, running, state, catalog: availability, pendingTarget, applySelection,
-        showProviderIds: true, controlOperations, remoteControls, remoteDisplay: display,
+        showProviderIds: true, controlOperations, remoteControls, remoteDisplay: display, rememberLabel, projectedEffort,
         load, favorites: backend.favorites, guard, getBinding, waitForSelection,
       })
     }
@@ -1732,7 +1749,7 @@ window.__ModuleLoader__.load({
       locked, available, directory = EMPTY_DIRECTORY, state, catalog, load, select, favorites = EMPTY_FAVORITES_STORE,
       favoriteState: controlledFavorites, toggleFavorite = favorites.toggle, reloadFavorites = favorites.refresh,
       setTeamEnabled, teamMode, modelSelection, showTeam, running = false,
-      controlOperations, guard, getBinding = NO_BINDING, remoteControls, remoteDisplay, waitForSelection,
+      controlOperations, guard, getBinding = NO_BINDING, remoteControls, remoteDisplay, rememberLabel, projectedEffort, waitForSelection,
       pendingTarget: selectionTarget, applySelection,
       modelControls, modelControlSelection, onSelectModelControl,
       sessionId, composerId, registerPickerOpener, openerRef, draftMode = false, showProviderIds = false, t,
@@ -1891,7 +1908,7 @@ window.__ModuleLoader__.load({
           const cached = remoteDisplay.read(entry.address.sessionId)
           const sameModel = cached?.model === entry.address.model
             && cached?.provider === entry.address.provider.slice(REMOTE_PROVIDER.exec(entry.address.provider)[0].length)
-          return { authority, grant, cached: sameModel ? cached : undefined, authorized,
+          return { authority, grant, projectedEffort, cached: sameModel ? cached : undefined, authorized,
             current: () => scopes.has(isCurrent) && isCurrent() && authorized() }
         })
         return () => {
@@ -1899,7 +1916,7 @@ window.__ModuleLoader__.load({
           if (entry.isCurrent === isCurrent) entry.isCurrent = scopes.keys().next().value
           if (scopes.size === 0) window.clearTimeout(entry.inactiveRetry)
         }
-      }, [entry, remoteControls])
+      }, [entry, projectedEffort, remoteControls])
       const canGuard = binding != null && guardedBinding === binding
       const batchEnabled = canGuard && confirmed?.batch === true
       const pending = entry?.pending ?? []
@@ -1971,11 +1988,30 @@ window.__ModuleLoader__.load({
         : rowByKey.get(`${triggerSelection.provider}\u0000${triggerSelection.model}`))
       const waiting = triggerSelection === null && state.status === 'loading'
 
+      const cachedLabel = revokedDisplay ? undefined : remoteDisplay?.label
+      const sameEffort = current === null || cachedLabel?.projectedEffort === projectedEffort
+      const liveBatch = remoteControls !== undefined && !revokedDisplay && confirmed?.batch === true
+        && entry.confirmedProjectionEffort === projectedEffort
+      const displayReasoning = triggerRow === undefined ? cachedLabel?.reasoning : triggerRow.model.reasoning
+      const displayEffort = liveBatch ? confirmed.reasoningEffort
+        : cachedLabel !== undefined && sameEffort ? cachedLabel.effort : current?.reasoningEffort
+      const displayEffectiveEffort = displayEffort ?? displayReasoning?.defaultEffort
+      const remoteEffort = displayReasoning === undefined ? undefined : displayEffectiveEffort === undefined
+        ? t('effort.providerDefault')
+        : displayReasoning.efforts.find(level => level.id === displayEffectiveEffort)?.name ?? displayEffectiveEffort
+      const matchingLabel = busy ? undefined : cachedLabel
       const modelLabel = waiting
         ? t('trigger.loading')
-        : triggerRow?.model.name
+        : triggerRow?.model.name ?? matchingLabel?.name
           ?? (triggerSelection === null ? t('trigger.fallback') : `${triggerSelection.provider}/${triggerSelection.model}`)
-      const triggerEffort = busy ? undefined : effortLabel
+      const triggerProviderName = triggerRow?.providerName ?? (matchingLabel === undefined ? undefined : triggerSelection?.provider)
+      const triggerEffort = busy ? undefined : remoteControls === undefined ? effortLabel : remoteEffort
+      useLayoutEffect(() => {
+        if (revokedDisplay || busy || confirmed === undefined || entry?.inactive) return
+        if (currentRow === undefined && (!liveBatch || cachedLabel === undefined)) return
+        rememberLabel?.(remoteDisplay, { name: modelLabel, reasoning: displayReasoning, effort: displayEffort, projectedEffort })
+      }, [busy, cachedLabel, confirmed, currentRow, displayEffort, displayReasoning, entry?.inactive, liveBatch,
+        modelLabel, projectedEffort, rememberLabel, remoteDisplay, revokedDisplay])
       const triggerLabel = triggerEffort === undefined ? modelLabel : `${modelLabel} · ${triggerEffort}`
       const triggerAria = waiting
         ? t('trigger.loading')
@@ -2034,7 +2070,7 @@ window.__ModuleLoader__.load({
       // Warm opens display cached values while the refresh runs.
       useEffect(() => {
         if (entry !== null) controlOperations.load(entry)
-      }, [entry, catalog.controlsRevision, controlOperations, remoteControls])
+      }, [entry, catalog.controlsRevision, controlOperations, projectedEffort, remoteControls])
       useEffect(() => {
         if (entry === null || pendingWindowId === undefined) return
         if (!running) {
@@ -2602,10 +2638,10 @@ window.__ModuleLoader__.load({
           ref: triggerRef,
           type: 'button',
           className: 't3mp-trigger',
-          'aria-label': [triggerAria, ...controlLabels, triggerRow?.providerName].filter(Boolean).join(' · '),
+          'aria-label': [triggerAria, ...controlLabels, triggerProviderName].filter(Boolean).join(' · '),
           'aria-haspopup': 'dialog',
           'aria-expanded': open,
-          title: [triggerLabel, ...controlLabels, triggerRow?.providerName, toggleLabel()].filter(Boolean).join(' · '),
+          title: [triggerLabel, ...controlLabels, triggerProviderName, toggleLabel()].filter(Boolean).join(' · '),
           disabled: locked,
           onClick: toggle,
         },
