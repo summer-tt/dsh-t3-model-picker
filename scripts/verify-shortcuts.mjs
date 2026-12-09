@@ -11,7 +11,7 @@
  * The last section (`checkRemoteControlsDisplayCache`) drives the Zen Remote
  * seat the same way: the fake fetch answers the model-controls GET, and the
  * Host's forwarded history-authorization events (`api-session/history-owner`,
- * `history-route`, `history-invalidated`) are delivered to the listeners the
+ * `history-route`, `history-unshared`) are delivered to the listeners the
  * plugin registered, in the order the real Host sends them.
  *
  * The plugin itself has no dependencies, so the harness brings its own:
@@ -834,7 +834,7 @@ async function checkHostScopedPickers() {
  *
  * Authority arrives the way the real Host delivers it: the gateway publishes
  * Connection generation `{ id }`, then the event stream forwards
- * `api-session/history-owner`, `history-route` and `history-invalidated` to
+ * `api-session/history-owner`, `history-route` and `history-unshared` to
  * the listeners the plugin registered on `ctx.remote.$on`.
  */
 async function checkRemoteControlsDisplayCache() {
@@ -1105,12 +1105,15 @@ async function checkRemoteControlsDisplayCache() {
     await project(sessionA, undefined)
     check('epoch-3 retains the fallback', isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
 
-    // history-invalidated fences only the current route epoch.
-    await app.emit('api-session/history-invalidated', { serverId: hostId, routeEpoch: 'stale', sessionId: sessionA })
+    await app.emit('api-session/history-rewound', { serverId: hostId, routeEpoch: 'epoch-3', sessionId: sessionA })
+    check('a rewind preserves speed and window', isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
+
+    // history-unshared fences only the current route epoch.
+    await app.emit('api-session/history-unshared', { serverId: hostId, routeEpoch: 'stale', sessionId: sessionA })
     check('an invalidation with a stale route epoch is ignored', isShown('DeepSeek Reasoner', '500000', 'fast'), detail())
-    await app.emit('api-session/history-invalidated', { serverId: hostId, routeEpoch: 'epoch-3', sessionId: sessionB })
+    await app.emit('api-session/history-unshared', { serverId: hostId, routeEpoch: 'epoch-3', sessionId: sessionB })
     check('an invalidation withdraws the whole Host route for the display cache', isShown('Select model', null, null), detail())
-    await app.emit('api-session/history-invalidated', { serverId: hostId, routeEpoch: 'epoch-3', sessionId: sessionA })
+    await app.emit('api-session/history-unshared', { serverId: hostId, routeEpoch: 'epoch-3', sessionId: sessionA })
     check('an invalidation on the current route clears this Session', isShown('Select model', null, null), detail())
     readsAtEvent = readsFor(sessionA)
     await project(sessionA, chat)

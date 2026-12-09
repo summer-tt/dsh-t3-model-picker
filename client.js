@@ -3130,7 +3130,7 @@ window.__ModuleLoader__.load({
       ctx.remote.$on('api-session/history-route', (route) => {
         if (acceptDisplayAuthority()) remoteDisplay.route(route)
       })
-      ctx.remote.$on('api-session/history-invalidated', (invalidation) => remoteDisplay.invalidate(invalidation))
+      ctx.remote.$on('api-session/history-unshared', (invalidation) => remoteDisplay.invalidate(invalidation))
       ctx.remote.$on('api-session/removed', (id) => remoteDisplay.removeSession(id))
       const endDisplayAuthority = ({ generation }) => {
         if (generation === undefined || generation !== connectionGeneration?.getSnapshot()?.id) return
