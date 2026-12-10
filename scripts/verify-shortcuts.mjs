@@ -410,7 +410,7 @@ async function main() {
   }
   check('model rows in a provider pane omit the provider footer',
     mac.window.document.querySelector('.t3mp-row-name') !== null
-    && mac.window.document.querySelector('.t3mp-row-footer') === null)
+    && mac.window.document.querySelector('.t3mp-row-provider') === null)
   check('the search field takes focus on open', mac.search() !== null
     && mac.window.document.activeElement === mac.search())
   await mac.act(() => {
@@ -424,7 +424,7 @@ async function main() {
   const section = mac.window.document.querySelector('.t3mp-section-head')
   check('search group headings show the provider name without an icon or a repeated row footer',
     section?.textContent === 'DeepSeek' && section.querySelector('svg') === null
-    && mac.window.document.querySelector('.t3mp-row-footer') === null)
+    && mac.window.document.querySelector('.t3mp-row-provider') === null)
 
   // The same chord typed into the composer editor, not into the card.
   const editor = mac.window.document.createElement('textarea')
@@ -665,8 +665,10 @@ async function checkHostScopedPickers() {
     check('the remote pane has only the original provider and target favorites',
       query('[data-t3mp-rail="deepseek"]')?.getAttribute('aria-label') === 'deepseek' && query('[data-t3mp-rail="openai"]') === null
         && row('DeepSeek Reasoner')?.querySelector('.t3mp-star-on') !== null)
-    check('the favorites pane keeps each model’s provider visible',
-      row('DeepSeek Reasoner')?.querySelector('.t3mp-row-provider')?.textContent === 'deepseek')
+    const favoriteProvider = row('DeepSeek Reasoner')?.querySelector('.t3mp-row-name + .t3mp-row-provider')
+    check('the favorites pane shows the provider only as an inline icon after the model name',
+      favoriteProvider?.getAttribute('title') === 'deepseek' && favoriteProvider.getAttribute('aria-label') === 'deepseek'
+      && favoriteProvider.querySelector('svg[data-t3mp-logo="deepseek"]') !== null && favoriteProvider.textContent === '')
     await open()
     check('calling /model twice keeps the card open and focuses search', app.panels() === 1
       && app.window.document.activeElement === app.search())

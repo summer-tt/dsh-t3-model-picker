@@ -2413,14 +2413,12 @@ window.__ModuleLoader__.load({
           onMouseDown: (event) => { event.preventDefault() },
           onClick: () => { chooseModel(row) },
         },
-          h('span', { className: 't3mp-row-main' },
-            h('span', { className: 't3mp-row-title' },
-              h('span', { className: 't3mp-row-name' }, row.model.name),
-              row.unavailable ? h('span', { className: 't3mp-badge' }, t('badge.unavailable')) : null,
-            ),
-            !searching && pane === 'favorites' ? h('span', { className: 't3mp-row-footer' },
-              h('span', { className: 't3mp-row-provider' }, row.providerName),
-            ) : null,
+          h('span', { className: 't3mp-row-title' },
+            h('span', { className: 't3mp-row-name' }, row.model.name),
+            !searching && pane === 'favorites' ? h('span', {
+              className: 't3mp-row-provider', role: 'img', 'aria-label': row.providerName, title: row.providerName,
+            }, h(ProviderLogo, { providerId: row.provider, className: 't3mp-row-provider-glyph' })) : null,
+            row.unavailable ? h('span', { className: 't3mp-badge' }, t('badge.unavailable')) : null,
           ),
           h('span', { className: 't3mp-row-end' },
             isSelected ? h(CheckIcon, { className: 't3mp-check' }) : null,
@@ -2800,11 +2798,10 @@ window.__ModuleLoader__.load({
 .t3mp-row-selected { background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent); }
 .t3mp-row-selected.t3mp-row-active { background: color-mix(in srgb, var(--dsw-specific-menu) 88%, var(--dsw-alias-label-primary)); }
 .t3mp-row-disabled { opacity: 0.5; cursor: not-allowed; }
-.t3mp-row-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 auto; }
-.t3mp-row-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.t3mp-row-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
 .t3mp-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; line-height: 1.35; }
-.t3mp-row-footer { display: flex; min-width: 0; color: var(--dsw-alias-label-caption); }
-.t3mp-row-provider { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 400; line-height: 1.35; }
+.t3mp-row-provider { display: inline-flex; flex: 0 0 auto; color: var(--dsw-alias-label-caption); }
+.t3mp-row-provider-glyph { width: 14px; height: 14px; }
 .t3mp-row-end { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .t3mp-check { color: var(--dsw-alias-label-primary); flex: 0 0 auto; }
 .t3mp-kbd {
