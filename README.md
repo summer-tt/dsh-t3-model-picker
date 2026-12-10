@@ -3,7 +3,7 @@
 A model picker for the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) composer,
 ported from [T3 Code](https://github.com/pingdotgg/t3code)'s model selector.
 
-![The picker: provider rail, grouped search, favorites and jump shortcuts](assets/demo.gif)
+![Earlier picker build showing the provider rail, search, favorites and jump shortcuts](assets/demo.gif)
 
 Open the picker with `Cmd`/`Ctrl`+`Shift`+`M`, search across every provider,
 star what you use, and reach the first nine rows with
@@ -12,25 +12,22 @@ star what you use, and reach the first nine rows with
 ## Credit
 
 The selector this plugin implements is T3 Code's `ProviderModelPicker`. The
-provider rail, the borderless search field, the row layout with a provider
-footer, the favorites model, the tiered search ranking, and the `Cmd`+`1`…`9`
-jump chords are all theirs. T3 Code is
-[open source under MIT](https://github.com/pingdotgg/t3code/blob/main/LICENSE);
-this port keeps the same behaviour and swaps the data underneath for DeepSeek
-Harness's model directory. Please support the original project.
+provider rail, borderless search field, favorites, tiered search ranking, and
+`Cmd`+`1`…`9` jump chords come from T3 Code. The port uses DeepSeek Harness's
+model directory. T3 Code is
+[open source under MIT](https://github.com/pingdotgg/t3code/blob/main/LICENSE).
 
 ## Features
 
 - **Provider rail.** A 44px column with `Favorites` first and one tile per
   advertised provider. The rail and composer show provider logos where available.
-  Model rows show the provider name. The active rail entry carries a
-  primary-colored indicator.
+  The active rail entry carries a primary-colored indicator.
 - **Search.** The field takes focus when the picker opens. Matching uses tiered
   scoring over the model name, its description, the provider id and the
   provider name, including subsequence matching for queries of three characters
-  or more, with a small boost for favorites. Results are grouped under provider
-  headings.
-- **Favorites.** Stars are saved in `t3-model-picker.favorites` in the DSH Web profile. Browsers connected to that profile share the list. Each entry stores the model and provider IDs and the remote server ID, with `null` for the local Host.
+  or more, with a small boost for favorites. Search renders one ranked list,
+  with a provider icon after each model name.
+- **Favorites.** Each model occupies one row, with a provider icon after its name. Stars are saved in `t3-model-picker.favorites` in the DSH Web profile. Browsers connected to that profile share the list. Each entry stores the model and provider IDs and the remote server ID, with `null` for the local Host.
 - **Browser favorites import.** Reload the upgraded DSH page from the browser and address where you saved favorites. T3 merges them into the profile when the plugin loads, then clears the browser copy after DSH confirms it. Legacy favorites were shared by all DSH pages on the same browser origin. If several deployments share an origin, open the intended destination first.
 - **Jump shortcuts.** `Cmd`+`1`…`9` on macOS, `Ctrl`+`1`…`9` elsewhere, select
   the first nine rows of the visible list; each of those rows shows its chord in
@@ -64,7 +61,7 @@ dsh plugin --profile web add https://github.com/summer-tt/dsh-t3-model-picker/re
 This release uses the same package name as upstream and replaces its copy in
 that profile. Removing the bundle restores the shipped model selector.
 
-## Screenshots
+## Screenshots from an earlier build
 
 | Picker open on Favorites | Grouped search results | Favorites after starring |
 |---|---|---|
@@ -143,8 +140,7 @@ it receives nothing and the local routes keep serving browsers.
 
 Four deliberate departures, all recorded in `client.js`:
 
-- Search results are grouped under provider headings. T3 renders one flat
-  ranked list with the provider named on each row.
+- Search and favorites identify the provider with an inline icon after each model name.
 - A footer row keeps the reasoning-effort selector reachable. T3 keeps effort
   in a sibling control, while in DeepSeek Harness this seat is the composer's
   only effort control.

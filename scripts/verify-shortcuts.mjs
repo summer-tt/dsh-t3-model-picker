@@ -408,23 +408,29 @@ async function main() {
     check(`the rail shows the ${logo} icon for ${provider}`, tile?.getAttribute('aria-label')
       && tile.querySelector(`svg[data-t3mp-logo="${logo}"] > path`) && tile.textContent === '')
   }
-  check('model rows in a provider pane omit the provider footer',
+  check('model rows in a provider pane omit the provider icon',
     mac.window.document.querySelector('.t3mp-row-name') !== null
     && mac.window.document.querySelector('.t3mp-row-provider') === null)
   check('the search field takes focus on open', mac.search() !== null
     && mac.window.document.activeElement === mac.search())
-  await mac.act(() => {
+  const search = (query) => mac.act(() => {
     const input = mac.search()
     const setValue = Object.getOwnPropertyDescriptor(mac.window.HTMLInputElement.prototype, 'value').set
-    setValue.call(input, 'seek chat')
+    setValue.call(input, query)
     input.dispatchEvent(new mac.window.Event('input', { bubbles: true }))
   })
+  await search('seek chat')
   const results = [...mac.window.document.querySelectorAll('.t3mp-row-name')].map(row => row.textContent)
   check('multi-word search still filters models', results.length === 1 && results[0] === 'DeepSeek Chat')
-  const section = mac.window.document.querySelector('.t3mp-section-head')
-  check('search group headings show the provider name without an icon or a repeated row footer',
-    section?.textContent === 'DeepSeek' && section.querySelector('svg') === null
-    && mac.window.document.querySelector('.t3mp-row-provider') === null)
+  await search('model')
+  const searchRows = [...mac.window.document.querySelectorAll('[data-t3mp-row]')]
+  const expectedLogos = ['codex', 'generic', 'deepseek', 'magpie']
+  check('search results share one list with inline provider icons and matching jump shortcuts',
+    searchRows.length === expectedLogos.length
+    && searchRows.every((row, index) => row.parentElement === searchRows[0].parentElement
+      && row.querySelector(`.t3mp-row-name + .t3mp-row-provider svg[data-t3mp-logo="${expectedLogos[index]}"]`)
+      && row.querySelector('kbd')?.textContent === `⌘${index + 1}`),
+    searchRows.map(row => `${row.querySelector('.t3mp-row-name')?.textContent}/${row.querySelector('[data-t3mp-logo]')?.getAttribute('data-t3mp-logo')}/${row.querySelector('kbd')?.textContent}`).join(', '))
 
   // The same chord typed into the composer editor, not into the card.
   const editor = mac.window.document.createElement('textarea')

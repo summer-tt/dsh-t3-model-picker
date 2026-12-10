@@ -1834,8 +1834,8 @@ window.__ModuleLoader__.load({
       const pane = chosenPane ?? initialPane
       const searching = normalize(query).length > 0
 
-      /** The rows the results column shows, plus whether they carry provider headings. */
-      const listed = useMemo(() => {
+      /** The visible order is shared by rendering, keyboard navigation, and jump shortcuts. */
+      const visibleRows = useMemo(() => {
         if (searching) {
           const scored = []
           for (const row of allRows) {
@@ -1851,32 +1851,17 @@ window.__ModuleLoader__.load({
             if (left.row.modelIndex !== right.row.modelIndex) return left.row.modelIndex - right.row.modelIndex
             return searchText(left.row).localeCompare(searchText(right.row))
           })
-          const sections = []
-          const byProvider = new Map()
-          for (const { row } of scored) {
-            let section = byProvider.get(row.provider)
-            if (section === undefined) {
-              section = { id: row.provider, name: row.providerName, rows: [], unavailable: row.unavailable }
-              byProvider.set(row.provider, section)
-              sections.push(section)
-            }
-            section.rows.push(row)
-          }
-          return { grouped: true, sections, rows: scored.map(entry => entry.row) }
+          return scored.map(entry => entry.row)
         }
         if (pane === 'favorites') {
-          const rows = allRows
+          return allRows
             .filter(row => row.favorite)
             .sort((left, right) => (left.groupIndex - right.groupIndex) || (left.modelIndex - right.modelIndex))
-          return { grouped: false, sections: [], rows }
         }
-        const rows = allRows
+        return allRows
           .filter(row => row.provider === pane)
           .sort((left, right) => (Number(right.favorite) - Number(left.favorite)) || (left.modelIndex - right.modelIndex))
-        return { grouped: false, sections: [], rows }
       }, [allRows, pane, query, searching])
-
-      const visibleRows = listed.rows
 
       /** Cmd/Ctrl+1..9 for the first nine visible rows. */
       const jumpLabels = useMemo(() => new Map(visibleRows.slice(0, JUMP_COUNT)
@@ -2415,7 +2400,7 @@ window.__ModuleLoader__.load({
         },
           h('span', { className: 't3mp-row-title' },
             h('span', { className: 't3mp-row-name' }, row.model.name),
-            !searching && pane === 'favorites' ? h('span', {
+            searching || pane === 'favorites' ? h('span', {
               className: 't3mp-row-provider', role: 'img', 'aria-label': row.providerName, title: row.providerName,
             }, h(ProviderLogo, { providerId: row.provider, className: 't3mp-row-provider-glyph' })) : null,
             row.unavailable ? h('span', { className: 't3mp-badge' }, t('badge.unavailable')) : null,
@@ -2440,18 +2425,6 @@ window.__ModuleLoader__.load({
           ),
         )
       }
-
-      const renderSection = (section) => h('div', { className: 't3mp-section', key: section.id },
-        h('div', { className: 't3mp-section-head' },
-          h('span', { className: 't3mp-section-name' }, section.name),
-          section.unavailable ? h('span', { className: 't3mp-badge' }, t('badge.unavailable')) : null,
-        ),
-        section.rows.map(row => renderModelRow(row, listed.rows.indexOf(row))),
-      )
-
-      const resultNodes = listed.grouped
-        ? listed.sections.map(renderSection)
-        : visibleRows.map((row, index) => renderModelRow(row, index))
 
       const empty = state.status === 'ready' && visibleRows.length === 0
 
@@ -2607,7 +2580,7 @@ window.__ModuleLoader__.load({
         h('div', { className: rail === null ? 't3mp-main t3mp-main-full' : 't3mp-main' },
           header,
           statusNodes,
-          h('div', { className: 't3mp-list scrollable' }, resultNodes),
+          h('div', { className: 't3mp-list scrollable' }, visibleRows.map(renderModelRow)),
           empty ? h('div', { className: 't3mp-empty' }, t('empty.models')) : null,
           controlsFeedback,
           busy ? null : saveFeedback,
@@ -2782,10 +2755,6 @@ window.__ModuleLoader__.load({
   border: none; background: transparent; color: var(--dsw-alias-link);
   font: inherit; cursor: pointer; padding: 0 4px; flex: 0 0 auto;
 }
-
-.t3mp-section { margin-bottom: 4px; }
-.t3mp-section-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px 2px; }
-.t3mp-section-name { font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: var(--dsw-alias-label-caption); text-transform: none; }
 
 .t3mp-row {
   display: flex; align-items: center; gap: 12px; width: 100%; max-width: 100%; min-width: 0;
