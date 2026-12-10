@@ -408,9 +408,9 @@ async function main() {
     check(`the rail shows the ${logo} icon for ${provider}`, tile?.getAttribute('aria-label')
       && tile.querySelector(`svg[data-t3mp-logo="${logo}"] > path`) && tile.textContent === '')
   }
-  const rowProvider = mac.window.document.querySelector('.t3mp-row-footer')
-  check('model rows show only the provider name', rowProvider?.textContent === 'DeepSeek'
-    && rowProvider.children.length === 1 && rowProvider.firstElementChild.matches('.t3mp-row-provider'))
+  check('model rows in a provider pane omit the provider footer',
+    mac.window.document.querySelector('.t3mp-row-name') !== null
+    && mac.window.document.querySelector('.t3mp-row-footer') === null)
   check('the search field takes focus on open', mac.search() !== null
     && mac.window.document.activeElement === mac.search())
   await mac.act(() => {
@@ -422,8 +422,9 @@ async function main() {
   const results = [...mac.window.document.querySelectorAll('.t3mp-row-name')].map(row => row.textContent)
   check('multi-word search still filters models', results.length === 1 && results[0] === 'DeepSeek Chat')
   const section = mac.window.document.querySelector('.t3mp-section-head')
-  check('search group headings show the provider name without an icon', section?.textContent === 'DeepSeek'
-    && section.querySelector('svg') === null)
+  check('search group headings show the provider name without an icon or a repeated row footer',
+    section?.textContent === 'DeepSeek' && section.querySelector('svg') === null
+    && mac.window.document.querySelector('.t3mp-row-footer') === null)
 
   // The same chord typed into the composer editor, not into the card.
   const editor = mac.window.document.createElement('textarea')
@@ -664,6 +665,8 @@ async function checkHostScopedPickers() {
     check('the remote pane has only the original provider and target favorites',
       query('[data-t3mp-rail="deepseek"]')?.getAttribute('aria-label') === 'deepseek' && query('[data-t3mp-rail="openai"]') === null
         && row('DeepSeek Reasoner')?.querySelector('.t3mp-star-on') !== null)
+    check('the favorites pane keeps each model’s provider visible',
+      row('DeepSeek Reasoner')?.querySelector('.t3mp-row-provider')?.textContent === 'deepseek')
     await open()
     check('calling /model twice keeps the card open and focuses search', app.panels() === 1
       && app.window.document.activeElement === app.search())
