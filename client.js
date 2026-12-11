@@ -647,7 +647,7 @@ window.__ModuleLoader__.load({
         async select(selection) {
           const signal = connection?.signal
           if (signal === undefined || !originalProvider(selection.provider)) throw new Error('Model selection unavailable')
-          const value = await requestSessionHost(sessionId, 'selectModel', signal, selection)
+          const value = await requestSessionHost(sessionId, 'selectSessionModel', signal, selection)
           const selected = originalSelection(value?.selected)
           if (selected?.provider !== selection.provider || selected.model !== selection.model) {
             throw new Error('Invalid model selection response')

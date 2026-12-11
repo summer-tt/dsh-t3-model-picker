@@ -687,7 +687,7 @@ async function checkHostScopedPickers() {
     await app.click(query('[data-t3mp-rail="deepseek"]'))
     blockSelect = Promise.withResolvers()
     await app.click(row('DeepSeek Chat'))
-    check('model selection uses the remote Session and original provider', matches('selectModel', next))
+    check('model selection uses the remote Session and original provider', matches('selectSessionModel', next))
     let send
     await app.act(async () => { send = app.submit(sessionId) })
     check('a prompt waits for remote model selection before sending', app.sends.length === 0)
@@ -708,7 +708,7 @@ async function checkHostScopedPickers() {
       effort.dispatchEvent(new app.window.Event('input', { bubbles: true }))
     })
     check('a remote reasoning change uses the original provider and keeps keyboard focus while saving',
-      matches('selectModel', { provider: first.provider, model: first.model, reasoningEffort: 'low' })
+      matches('selectSessionModel', { provider: first.provider, model: first.model, reasoningEffort: 'low' })
         && app.window.document.activeElement === effort && effort.getAttribute('aria-disabled') === 'true')
     await app.act(() => { blockSelect.resolve() })
     blockSelect = undefined
