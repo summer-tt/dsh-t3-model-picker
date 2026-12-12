@@ -14,9 +14,9 @@
  * `history-route`, `history-unshared`) are delivered to the listeners the
  * plugin registered, in the order the real Host sends them.
  *
- * The plugin itself has no dependencies, so the harness brings its own:
+ * Install the development dependencies before running this script:
  *
- *   npm install --no-save react react-dom jsdom
+ *   npm install
  *   node scripts/verify-shortcuts.mjs
  *   node scripts/verify-shortcuts.mjs --baseline-remote-trigger
  *
@@ -47,7 +47,7 @@ function load(moduleName) {
   try {
     return require(moduleName)
   } catch {
-    console.error(`${moduleName} is missing. Run: npm install --no-save react react-dom jsdom`)
+    console.error(`${moduleName} is missing. Run: npm install`)
     process.exit(2)
   }
 }

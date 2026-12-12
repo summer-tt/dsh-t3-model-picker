@@ -26,6 +26,16 @@
     "model-picker",
     "t3code"
   ],
+  "scripts": {
+    "test": "node scripts/test.mjs",
+    "check": "node scripts/test.mjs --require-dsh"
+  },
+  "devDependencies": {
+    "jsdom": "26.1.0",
+    "playwright": "1.61.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.19.0"
   },

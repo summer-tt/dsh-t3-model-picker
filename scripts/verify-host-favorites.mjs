@@ -1,24 +1,5 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, resolve } from 'node:path'
-import { register } from 'node:module'
-import { pathToFileURL } from 'node:url'
-
-// index.js imports its runtime dependency the way an installed plugin does:
-// `@deepseek-ai/schemastery` resolves from the DSH installation the plugin is
-// installed beside. Locate that dependency from the CLI anchor the way the
-// plugin loader does (`DSH_INSTALL_DIR` names the `@deepseek-ai/dsh` package)
-// and resolve it from there for this standalone run, rather than adding a
-// second copy to the worktree.
-const cliDir = process.env.DSH_INSTALL_DIR
-  ?? '/home/dev/.local/share/dsh/dotfile/releases/v0.2.2-fix-1cc803c3ea4d/node_modules/@deepseek-ai/dsh'
-const cliManifest = JSON.parse(readFileSync(resolve(cliDir, 'package.json'), 'utf8'))
-assert.equal(cliManifest.name, '@deepseek-ai/dsh', 'DSH_INSTALL_DIR names the dsh CLI package')
-const schemasteryDir = dirname(createRequire(import.meta.url).resolve('@deepseek-ai/schemastery/package.json', { paths: [cliDir] }))
-assert.equal(JSON.parse(readFileSync(resolve(schemasteryDir, 'package.json'), 'utf8')).name, '@deepseek-ai/schemastery')
-register('./dsh-resolve.mjs', import.meta.url, { data: pathToFileURL(resolve(schemasteryDir, 'package.json')).href })
-
 // Drive the shipped Host half (index.js) the way dsh-client-connection and
 // dsh-settings do: a Fetch-shaped exact route and a revisioned settings
 // service whose write compares the revision INSIDE the edit callback.

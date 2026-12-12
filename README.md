@@ -167,15 +167,22 @@ Four deliberate departures, all recorded in `client.js`:
 No build step: `client.js` is plain JavaScript in the format the client module
 loader takes. Edit it and reload the page.
 
-`scripts/verify-shortcuts.mjs` checks the chords against the real component. It
-mounts `client.js` in a jsdom page with React and dispatches real key events at
-the window, so a chord change is verified without the desktop app. The plugin
-has no dependencies, so the harness brings its own:
+Run the verification scripts in parallel with a separate temporary working
+directory, home and DSH data directory for each process. To use an existing
+Chromium executable, set `T3_TEST_CHROMIUM` and omit the browser installation.
 
 ```sh
-npm install --no-save react react-dom jsdom
-node scripts/verify-shortcuts.mjs
+npm install
+npx playwright install chromium
+npm test
+T3_TEST_DSH_DIR=/path/to/node_modules/@deepseek-ai/dsh npm run check
 ```
+
+`npm test` covers React keyboard shortcuts, browser session controls, submission
+guards, favorites migration and the in-memory Host route. It reports a skip for
+the shipped DSH integration unless `T3_TEST_DSH_DIR` points to the CLI package.
+`npm run check` requires this directory and runs all six suites. The integration
+uses the installed code with a temporary profile and an ephemeral loopback port.
 
 Two scripts check the favorites Host route in `index.js` without a browser:
 
@@ -190,9 +197,7 @@ the installed DeepSeek Harness's own services: its `/api` registry and settings
 service, so the owner gate, the method dispatch and the revision check are the
 shipped ones, and then over a real `node:http` listener with the shipped
 carrier, where it sends an 8 MiB body and asserts that the server refuses it
-after reading well under 1 MiB. Both resolve `@deepseek-ai/schemastery` from
-the running installation; set `DSH_INSTALL_DIR` to its `@deepseek-ai/dsh`
-package directory when it is not the default one.
+after reading well under 1 MiB. Only the second script needs `T3_TEST_DSH_DIR`.
 
 `scripts/` also holds the recording tooling used for the assets above. It drives
 the running DeepSeek Harness page over the Chrome DevTools Protocol, so no

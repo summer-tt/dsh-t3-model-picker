@@ -23,8 +23,8 @@ import { pathToFileURL } from 'node:url'
 // SettingsConflictError before anything is persisted. The route then re-reads
 // and merges again. The CAS block below lands a concurrent writer through
 // that same edit() path, as every production writer does.
-const cliDir = process.env.DSH_INSTALL_DIR
-  ?? '/home/dev/.local/share/dsh/dotfile/releases/v0.2.2-fix-1cc803c3ea4d/node_modules/@deepseek-ai/dsh'
+const cliDir = process.env.T3_TEST_DSH_DIR
+assert.ok(cliDir, 'Set T3_TEST_DSH_DIR to the @deepseek-ai/dsh package directory')
 assert.equal(JSON.parse(readFileSync(resolve(cliDir, 'package.json'), 'utf8')).name, '@deepseek-ai/dsh')
 const schemasteryDir = dirname(createRequire(import.meta.url).resolve('@deepseek-ai/schemastery/package.json', { paths: [cliDir] }))
 register('./dsh-resolve.mjs', import.meta.url, { data: pathToFileURL(resolve(schemasteryDir, 'package.json')).href })
