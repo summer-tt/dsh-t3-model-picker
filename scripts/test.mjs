@@ -11,7 +11,16 @@ const suites = (await readdir(scripts)).filter(name => /^verify-.*\.mjs$/.test(n
 const cli = process.env.T3_TEST_DSH_DIR
 const browser = process.env.T3_TEST_CHROMIUM
 const integration = 'verify-host-favorites-dsh.mjs'
-if (!suites.includes(integration)) throw new Error(`Missing ${integration}`)
+const required = [
+  integration,
+  'verify-host-favorites.mjs',
+  'verify-profile-favorites.mjs',
+  'verify-session-controls.mjs',
+  'verify-shortcuts.mjs',
+  'verify-submission-guard.mjs',
+]
+const missing = required.filter(name => !suites.includes(name))
+if (missing.length) throw new Error(`Missing verification scripts: ${missing.join(', ')}`)
 
 async function verify(name) {
   const start = performance.now()
