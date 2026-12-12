@@ -52,7 +52,9 @@ model directory. T3 Code is
 
 ## Install
 
-For the session controls, install the matching local T3 and Magpie Connect bundles in the Web profile. The earlier logo-only release can be installed with:
+For session controls, install the matching T3 and Magpie Connect forks from Git in the Web profile. In `1.1.0+1.0`, `1.1.0` identifies the upstream base and `+1.0` identifies the fork revision. Pin the Git commit for repeatable installs. `pnpm pack` can strip the revision from the package version.
+
+The earlier logo-only release can be installed with:
 
 ```sh
 dsh plugin --profile web add https://github.com/summer-tt/dsh-t3-model-picker/releases/download/fork-1.1.3-logos.1/dsh-t3-model-picker.tgz
