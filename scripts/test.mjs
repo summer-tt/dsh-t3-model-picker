@@ -33,6 +33,7 @@ async function verify(name) {
     }
     if (name === integration) env.T3_TEST_DSH_DIR = resolve(cli)
     if (name === 'verify-session-controls.mjs') {
+      if (process.env.T3_TEST_MAGPIE_DIR) env.T3_TEST_MAGPIE_DIR = resolve(process.env.T3_TEST_MAGPIE_DIR)
       // An explicit browser cache can contain just the headless shell.
       if (browser) env.T3_TEST_CHROMIUM = resolve(browser)
       else if (process.env.PLAYWRIGHT_BROWSERS_PATH) {

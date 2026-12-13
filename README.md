@@ -184,6 +184,14 @@ the shipped DSH integration unless `T3_TEST_DSH_DIR` points to the CLI package.
 `npm run check` requires this directory and runs all six suites. The integration
 uses the installed code with a temporary profile and an ephemeral loopback port.
 
+Set `T3_TEST_MAGPIE_DIR` to a built Magpie Connect fork with its dependencies
+installed to include the cross-plugin browser test in either command. Chromium
+runs this picker against the Host routes registered by Magpie's `lib/index.js`.
+A temporary data directory and a loopback model catalog keep the test independent
+of user settings and gateways. The test checks a batch save, reloads Magpie from
+disk, and verifies that a concurrent edit blocks a stale submission. The DSH
+agent and browser connection use test doubles.
+
 Two scripts check the favorites Host route in `index.js` without a browser:
 
 ```sh

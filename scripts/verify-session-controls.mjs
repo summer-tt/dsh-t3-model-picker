@@ -6,7 +6,12 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright')
@@ -36,10 +41,6 @@ let revision = 0
 let windowOutcome
 let dropReceipt
 let nextWindowId = 0
-// Model-switch gate: how long a stubbed selectModel stays in flight (0 settles
-// on the next tick), and the transport timeout (Infinity disables it).
-let selectDelay = 0
-let selectTimeout = Infinity
 const defaultControls = { speed: 'fast', contextWindow: 500000 }
 const readControls = (address) => {
   const pref = preferences.get(address) ?? defaultControls
@@ -854,8 +855,116 @@ try {
   assert.equal(await trigger.locator('[data-t3mp-speed], [data-t3mp-window]').count(), 0)
   assert.equal(remotePosts().length, 2)
 
+  if (process.env.T3_TEST_MAGPIE_DIR) {
+    await closePicker()
+    const { apply } = await import(pathToFileURL(join(process.env.T3_TEST_MAGPIE_DIR, 'lib/index.js')))
+    const dataDir = await mkdtemp(join(tmpdir(), 'picker-magpie-'))
+    const disposers = []
+    const id = 'local-integration'
+    let current = { provider, model }
+    const agent = {
+      id, status: 'idle', session: { id, header: {} },
+      model: { current: () => current, select: next => { current = next } },
+      runMaintenance: job => job(new AbortController().signal),
+    }
+    const routes = new Map()
+    const endpoint = '/api/magpie-session-controls'
+    const register = route => {
+      routes.set(route.path, route)
+      return () => routes.delete(route.path)
+    }
+    const gateway = createServer((req, res) => {
+      if (req.url !== '/v1/models') return res.writeHead(404).end()
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ data: [{ id: model, reasoning: true, supported_reasoning_levels: ['low', 'medium', 'high'] }] }))
+    })
+    const host = request => routes.get(endpoint).fetch(request)
+    const read = () => host(new Request(`${origin}${endpoint}?${new URLSearchParams({ sessionId: id, provider, model })}`))
+    const start = async () => {
+      let adapter
+      await apply({
+        on() {},
+        llm: {
+          registerAdapter: (_, value) => { adapter = value },
+          listModels: async provider => adapter.listModels(provider),
+          resolveCallConfig: async input => input,
+        },
+        get: key => key === 'agents' ? { get: key => key === id ? agent : undefined } : undefined,
+        effect: setup => disposers.push(setup()),
+        inject: (deps, setup) => {
+          if (deps.includes('connection')) disposers.push(setup({ connection: { fetch: { register } } }))
+        },
+        logger: { info() {}, warn() {}, error() {} },
+      }, { providerId: provider, dataDir, baseUrl: `http://127.0.0.1:${gateway.address().port}/v1`, apiKey: 'fixture' })
+      const deadline = performance.now() + 4000
+      while (!adapter.listModels(provider).some(entry => entry.id === model)) {
+        assert.ok(performance.now() < deadline, 'Magpie catalog did not load the local model')
+        await delay(10)
+      }
+    }
+    const stop = async () => {
+      for (const dispose of disposers.splice(0).reverse()) if (typeof dispose === 'function') await dispose()
+    }
+    try {
+      gateway.listen(0, '127.0.0.1')
+      await once(gateway, 'listening')
+      await start()
+      const writes = []
+      const revisions = []
+      await page.route(`${mount}api/magpie-session-controls*`, async route => {
+        const req = route.request()
+        const response = await host(new Request(req.url().replace(mount, `${origin}/`), {
+          method: req.method(), headers: req.headers(), body: req.postDataBuffer(),
+        }))
+        const json = await response.json()
+        if (req.method() === 'POST') {
+          writes.push(response.status)
+          revisions.push(req.postDataJSON().expectedRevision)
+        }
+        if (!response.ok && response.status !== 409) console.error('Unexpected Magpie response', response.status, json.error)
+        await route.fulfill({ status: response.status, json })
+      })
+      await page.evaluate(id => window.fixture.render(id), id)
+      await reopen()
+      await waitValue('speed', 'Fast')
+      await choose(speed, 'End')
+      await choose(windowSize, 'End')
+      await choose(effort, 'Home')
+      await page.evaluate(id => window.fixture.send(id), id)
+      assert.equal((await sendOutcome()).ok, true)
+      assert.deepEqual(writes, [200])
+      assert.equal(current.reasoningEffort, 'low')
+      await stop()
+      await start()
+      const saved = (await (await read()).json()).value
+      assert.equal(saved.speed.value, 'ultrafast')
+      assert.equal(saved.contextWindow.value, 872000)
+      await page.evaluate(() => window.fixture.reset())
+      await reopen()
+      await waitValue('speed', 'Ultrafast')
+      await choose(speed, 'Home')
+      // A second editor changes the same session before the first submits.
+      const other = await host(new Request(`${origin}${endpoint}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: id, provider, model, changes: { speed: 'fast' }, expectedRevision: saved.revision }),
+      }))
+      assert.equal(other.status, 200)
+      const before = await counts()
+      await page.evaluate(id => window.fixture.send(id), id)
+      assert.equal((await sendOutcome()).ok, false)
+      assert.deepEqual(writes, [200, 409])
+      assert.equal(revisions[1], saved.revision, 'both editors started from the same post-reload revision')
+      assert.deepEqual(await counts(), [before[0], before[1] + 1])
+      assert.equal((await (await read()).json()).value.speed.value, 'fast')
+    } finally {
+      await stop()
+      await new Promise(resolve => gateway.close(resolve))
+      await rm(dataDir, { recursive: true, force: true })
+    }
+  }
   assert.deepEqual(pageErrors, [])
-  console.log(`T3 browser regression passed (${calls.length - posts().length} reads, ${posts().length} writes)`)
+  const integration = process.env.T3_TEST_MAGPIE_DIR ? ', Magpie Host save/reload/conflict' : ''
+  console.log(`T3 browser regression passed (${calls.length - posts().length} reads, ${posts().length} writes${integration})`)
 } finally {
   await browser.close()
 }
