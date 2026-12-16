@@ -1,12 +1,27 @@
 # Releasing
 
+## Fork releases
+
+Run `npm run check` with the dependencies described in [README — Development](README.md#development).
+The Host and Client entry points ship directly from Git. Tag the release commit
+with the full fork version, such as `1.1.0+3.2`, without a `v` prefix. Keep
+published tags immutable.
+
+The upstream [Release workflow](.github/workflows/release.yml) runs on pushes
+to `main` and manual dispatches. A tag push alone does not trigger it. Include
+`[skip ci]` in the release commit pushed to `main` and avoid manual dispatches
+for fork releases. With `NPM_TOKEN` set, a failed `npm view` lookup causes the
+workflow to attempt a public npm publish.
+
+## Upstream npm releases
+
 `dsh plugin --profile web add dsh-t3-model-picker` pulls from the npm registry.
 A version reaches it when a version bump merges to `main`, because the
 [Release](.github/workflows/release.yml) workflow reads `version` from
 `package.json`, publishes it if the registry does not have it, and attaches the
 packed tarball to a GitHub Release named `v<version>`.
 
-## One-time setup
+### One-time setup
 
 1. Create an npm **granular access token** with *Read and write* permission for
    the `dsh-t3-model-picker` package, and add it to this repository as the
@@ -25,7 +40,7 @@ packed tarball to a GitHub Release named `v<version>`.
 Without the secret the workflow still runs and still reports, but it publishes
 nothing and says so in a warning annotation. Nothing else breaks.
 
-## Cutting a release
+### Cutting a release
 
 1. Bump `version` in `package.json`.
 2. Open a PR and merge it.
@@ -42,7 +57,7 @@ on the same version changes nothing.
 To publish a version that is already on `main` without merging anything, run
 the workflow by hand from the Actions tab.
 
-## Publishing by hand
+### Publishing by hand
 
 Only for recovering from a workflow failure. The same publish from a clean
 checkout, with a granular token in `~/.npmrc`:
@@ -64,7 +79,7 @@ Keep the asset name version-free. `releases/latest/download/` resolves `latest`
 at request time but takes the filename literally, so a versioned asset name
 works on the day it is uploaded and 404s after the next release.
 
-## After the first publish
+### After the first publish
 
 - The `README.md` install section can drop its "once the package is on npm"
   caveat.

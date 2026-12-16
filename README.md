@@ -55,7 +55,7 @@ model directory. T3 Code is
 
 ## Install
 
-For session controls, install the matching T3 and Magpie Connect forks from Git in the Web profile. In `1.1.0+3.1`, `1.1.0` identifies the upstream base and `+3.1` identifies the fork revision. Pin the Git commit for repeatable installs. `pnpm pack` can strip the revision from the package version.
+For session controls, install the matching T3 and Magpie Connect forks from Git in the Web or Desktop profile. In `1.1.0+3.2`, `1.1.0` identifies the upstream base and `+3.2` identifies the fork revision. Pin the full release tag and verify the resolved commit in the lockfile. `pnpm pack` can strip the revision from the package version.
 
 The earlier logo-only release can be installed with:
 
@@ -231,9 +231,8 @@ crops, resizes, and assembles the GIF with `sharp`; it needs no `ffmpeg`.
 
 ## Releasing
 
-[RELEASING.md](https://github.com/yusufameri/dsh-t3-model-picker/blob/main/RELEASING.md)
-covers the npm token setup, the tag-driven release workflow, and the manual
-publish fallback.
+See [Releasing — Fork releases](RELEASING.md#fork-releases) for Git tags and
+how to skip the upstream npm workflow on pushes to `main`.
 
 ## License
 
