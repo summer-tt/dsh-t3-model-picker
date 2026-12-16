@@ -88,8 +88,6 @@ window.__ModuleLoader__.load({
       'effort.row': 'Reasoning effort',
       'effort.providerDefault': 'Default',
       'effort.modelDefault': 'Model default',
-      'control.level': '1 level',
-      'control.levels': '{count} levels',
       'speed.row': 'Speed',
       'speed.standard': 'Standard',
       'speed.fast': 'Fast',
@@ -153,8 +151,6 @@ window.__ModuleLoader__.load({
       'effort.row': '推理等级',
       'effort.providerDefault': '默认',
       'effort.modelDefault': '模型默认',
-      'control.level': '1 档',
-      'control.levels': '{count} 档',
       'speed.row': '速度',
       'speed.standard': '标准',
       'speed.fast': '快速',
@@ -1413,7 +1409,8 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function DiscreteSlider({ field, label, options, value, disabled, edit, t }) {
+    function DiscreteControl({ field, label, options, value, disabled, edit, t }) {
+      const segmented = field !== 'effort'
       const slider = useRef(null)
       const stops = useRef(null)
       const [hover, setHover] = useState(null)
@@ -1431,14 +1428,16 @@ window.__ModuleLoader__.load({
         if (!unavailable && option && option.selectable !== false && option.value !== value) edit(option.value)
       }
 
-      // The cells can have different widths. Hit-test their actual tick centers
-      // so a click in a gap follows the closest mark even after a resize.
+      // Hit-test the rendered centers so clicks in gaps follow the nearest option after a resize.
       function nearest(event) {
         const cells = stops.current.children
         let best = 0
         let distance = Infinity
         for (let i = 0; i < cells.length; i++) {
-          const rect = cells[i].getBoundingClientRect()
+          // A long label can extend slightly beyond the midpoint between two ticks.
+          const rect = (segmented ? cells[i] : cells[i].lastElementChild).getBoundingClientRect()
+          if (event.clientY >= rect.top && event.clientY <= rect.bottom &&
+              event.clientX >= rect.left && event.clientX <= rect.right) return levels[i]
           const delta = Math.abs(event.clientX - rect.left - rect.width / 2)
           if (delta < distance) { best = i; distance = delta }
         }
@@ -1448,8 +1447,9 @@ window.__ModuleLoader__.load({
         setDrag(null)
         setHover(null)
       }
-      const track = count === 0 ? null : h('div', {
-        className: 't3mp-track', 'aria-hidden': true,
+      // Share pointer capture across the track, labels and segmented buttons.
+      // The native range retains the keyboard and accessible value in both layouts.
+      const pointerHandlers = {
         onPointerDown(event) {
           if (unavailable || !event.isPrimary || event.button !== 0) return
           // Don't let the following mousedown take focus back from the range.
@@ -1473,20 +1473,21 @@ window.__ModuleLoader__.load({
           cancelDrag()
           choose(nearest(event))
         },
-      })
+      }
 
-      return h('div', { className: 't3mp-control-row', 'aria-disabled': unavailable || undefined },
+      return h('div', {
+        className: `t3mp-control-row ${segmented ? 't3mp-segmented' : 't3mp-effort'}`,
+        'aria-disabled': unavailable || undefined,
+      },
         h('div', { className: 't3mp-control-heading' },
           label,
-          count > 0 && h('span', { className: 't3mp-level-count' },
-            t(count === 1 ? 'control.level' : 'control.levels', { count })),
           shown.selectable === false && h('span', { className: 't3mp-control-current' }, shown.label),
           fallback && h('button', {
             type: 'button', className: 't3mp-model-default', disabled: unavailable,
             'aria-pressed': shown === fallback, onClick: () => choose(fallback),
           }, t('effort.modelDefault')),
         ),
-        count > 0 && h('div', { className: 't3mp-scale' },
+        count > 0 && h('div', { className: 't3mp-scale', ...pointerHandlers },
           h('input', {
             ref: slider, className: 't3mp-control-slider', 'data-t3mp-control': field,
             type: 'range', min: 0, max: options.length - 1, step: 1, value: options.indexOf(shown),
@@ -1499,18 +1500,23 @@ window.__ModuleLoader__.load({
               if (unavailable || drag) event.preventDefault()
             },
           }),
-          h('div', { className: 't3mp-levels', ref: stops }, levels.map((level, i) => h('button', {
+          !segmented && h('div', {
+            className: 't3mp-track', 'aria-hidden': true,
+          }),
+          h('div', {
+            className: 't3mp-levels', ref: stops,
+            style: segmented ? undefined : { '--t3mp-intervals': Math.max(1, count - 1) },
+          }, levels.map((level, i) => h('button', {
             key: level.value, type: 'button', className: 't3mp-level', tabIndex: -1, disabled: unavailable,
             'aria-label': level.ariaLabel, 'aria-pressed': i === index,
-            'data-past': i < index || undefined,
+            'data-past': !segmented && i < index || undefined,
             'data-target': !unavailable && hover === level.value ? true : undefined,
             onClick() {
               slider.current.focus({ preventScroll: true })
               choose(level)
             },
-          }, h('span', { className: 't3mp-tick' }),
-            h('span', { className: 't3mp-level-text', 'data-label': level.label }, level.label)))),
-          track,
+          }, !segmented && h('span', { className: 't3mp-tick' }),
+            h('span', { className: 't3mp-level-text', 'data-label': segmented ? undefined : level.label }, level.label)))),
         ),
       )
     }
@@ -1620,6 +1626,7 @@ window.__ModuleLoader__.load({
 
     const PANEL_WIDTH = 360
     const PANEL_MAX_HEIGHT = 346
+    const PANEL_COMPACT_HEIGHT = 294 // Search, two model rows and the compact controls.
     const PANEL_MARGIN = 12
 
     const EMPTY_AVAILABILITY = { status: 'idle', providers: EMPTY_LIST }
@@ -1912,6 +1919,18 @@ window.__ModuleLoader__.load({
       const pane = chosenPane ?? initialPane
       const searching = normalize(query).length > 0
 
+      // Keep the popup anchored while typing, even as the number of search results changes.
+      const paneRows = useMemo(() => {
+        if (pane === 'favorites') {
+          return allRows
+            .filter(row => row.favorite)
+            .sort((left, right) => (left.groupIndex - right.groupIndex) || (left.modelIndex - right.modelIndex))
+        }
+        return allRows
+          .filter(row => row.provider === pane)
+          .sort((left, right) => (Number(right.favorite) - Number(left.favorite)) || (left.modelIndex - right.modelIndex))
+      }, [allRows, pane])
+
       /** The visible order is shared by rendering, keyboard navigation, and jump shortcuts. */
       const visibleRows = useMemo(() => {
         if (searching) {
@@ -1931,15 +1950,8 @@ window.__ModuleLoader__.load({
           })
           return scored.map(entry => entry.row)
         }
-        if (pane === 'favorites') {
-          return allRows
-            .filter(row => row.favorite)
-            .sort((left, right) => (left.groupIndex - right.groupIndex) || (left.modelIndex - right.modelIndex))
-        }
-        return allRows
-          .filter(row => row.provider === pane)
-          .sort((left, right) => (Number(right.favorite) - Number(left.favorite)) || (left.modelIndex - right.modelIndex))
-      }, [allRows, pane, query, searching])
+        return paneRows
+      }, [allRows, paneRows, query, searching])
 
       /** Cmd/Ctrl+1..9 for the first nine visible rows. */
       const jumpLabels = useMemo(() => new Map(visibleRows.slice(0, JUMP_COUNT)
@@ -2359,6 +2371,8 @@ window.__ModuleLoader__.load({
         return () => { mountedPickers.delete(handle) }
       }, [available, locked, toggle])
 
+      const hasTeam = showTeam && teamMode !== undefined && setTeamEnabled !== undefined
+      const panelHeight = !hasTeam && paneRows.length <= 2 ? PANEL_COMPACT_HEIGHT : PANEL_MAX_HEIGHT
       // Portaled placement above the trigger, right edges aligned.
       useLayoutEffect(() => {
         if (!open) { setMenuPos(null); return }
@@ -2368,8 +2382,8 @@ window.__ModuleLoader__.load({
           const width = panelRef.current?.offsetWidth ?? PANEL_WIDTH
           const above = rect.top - 8 - PANEL_MARGIN
           const below = window.innerHeight - rect.bottom - 8 - PANEL_MARGIN
-          const fitsAbove = above >= Math.min(PANEL_MAX_HEIGHT, 160) || above >= below
-          const height = Math.max(1, Math.min(PANEL_MAX_HEIGHT, fitsAbove ? above : below))
+          const fitsAbove = above >= Math.min(panelHeight, 160) || above >= below
+          const height = Math.max(1, Math.min(panelHeight, fitsAbove ? above : below))
           const left = Math.min(Math.max(rect.right - width, PANEL_MARGIN), window.innerWidth - width - PANEL_MARGIN)
           const top = fitsAbove ? Math.max(PANEL_MARGIN, rect.top - 8 - height) : rect.bottom + 8
           setMenuPos(previous => previous?.left === left && previous?.top === top && previous?.height === height
@@ -2382,7 +2396,7 @@ window.__ModuleLoader__.load({
           window.removeEventListener('scroll', place, true)
           window.removeEventListener('resize', place)
         }
-      }, [open])
+      }, [open, panelHeight])
 
       if (!available) return null
 
@@ -2586,7 +2600,7 @@ window.__ModuleLoader__.load({
         ))
       }
 
-      const sliderValues = {
+      const controlValues = {
         effort: menuBatch ? editedValues.reasoningEffort : editedValues.reasoningEffort ?? reasoning?.defaultEffort ?? null,
         speed: editedValues.speed,
         contextWindow: editedValues.contextWindow,
@@ -2595,9 +2609,9 @@ window.__ModuleLoader__.load({
       const controlRows = Object.entries(options).filter(([, choices]) => choices.length > 0).map(([field, choices]) => {
         const useNativeEffort = field === 'effort' && (draftMode || nativeRemoteEffort)
         const requiresBoundControls = !draftMode && !useNativeEffort
-        const value = sliderValues[field]
+        const value = controlValues[field]
         const isListed = choices.some(choice => choice.value === value)
-        return h(DiscreteSlider, {
+        return h(DiscreteControl, {
           key: `${sessionId}\u0000${provider}\u0000${model}\u0000${field}`,
           field, t,
           label: t(`${field}.row`),
@@ -2663,7 +2677,7 @@ window.__ModuleLoader__.load({
           controlsFeedback,
           busy ? null : saveFeedback,
           busy && !keepControls ? null : controlRows,
-          open && showTeam && teamMode !== undefined && setTeamEnabled !== undefined
+          open && hasTeam
             ? h('label', { className: 't3mp-team-row' },
               t('team.label'),
               h('input', {
@@ -2866,60 +2880,89 @@ window.__ModuleLoader__.load({
 .t3mp-star-on { opacity: 1; color: #eab308; }
 
 .t3mp-control-row {
-  flex: 0 0 auto; padding: 0 12px; border-top: 1px solid var(--dsw-alias-border-l1);
-  color: var(--dsw-alias-label-primary); font-size: 12px; user-select: none;
-  --t3mp-rail: color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent);
+  flex: 0 0 auto; margin: 0 12px; font-size: 12px; user-select: none; border-top: 1px solid var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-primary);
+  --t3mp-selected: color-mix(in srgb, var(--dsw-alias-label-primary) 89%, #a5c5ed);
+  --t3mp-soft: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, var(--dsw-alias-bg-layer-2));
 }
 .t3mp-control-heading {
   display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px;
-  min-height: 24px; line-height: 18px; font-weight: 500; overflow-wrap: anywhere;
+  line-height: 16px; font-weight: 550; overflow-wrap: anywhere;
 }
-.t3mp-level-count, .t3mp-control-current { color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 400; }
+.t3mp-control-current { color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 400; }
 .t3mp-model-default {
-  margin-left: auto; padding: 0 6px; font: inherit; font-size: 11px; cursor: pointer;
-  color: inherit; background: transparent; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px;
+  margin-left: auto; padding: 3px 6px; font: inherit; font-size: 11px; font-weight: 450; line-height: 15px;
+  cursor: pointer; color: var(--dsw-alias-label-secondary); background: var(--t3mp-soft); border: 0; border-radius: 5px;
 }
-.t3mp-model-default:enabled:hover { border-color: var(--dsw-alias-label-secondary); }
-.t3mp-model-default[aria-pressed="true"] { color: var(--dsw-alias-bg-layer-2); background: var(--dsw-alias-label-primary); }
-.t3mp-scale { position: relative; }
-.t3mp-control-slider, .t3mp-track { position: absolute; inset: 0 0 auto; width: 100%; height: 26px; margin: 0; }
-.t3mp-control-slider { opacity: 0; pointer-events: none; }
-.t3mp-track { cursor: pointer; touch-action: none; }
-.t3mp-track:active { cursor: grabbing; }
-.t3mp-control-slider:focus-visible ~ .t3mp-track, .t3mp-model-default:focus-visible {
-  outline: 2px solid var(--dsw-alias-link); outline-offset: 1px; border-radius: 4px;
+.t3mp-model-default:enabled:hover { box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l3); }
+.t3mp-scale { position: relative; cursor: pointer; touch-action: none; }
+.t3mp-control-slider { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; pointer-events: none; }
+.t3mp-control-slider:focus-visible ~ .t3mp-levels, .t3mp-model-default:focus-visible {
+  outline: 2px solid var(--dsw-alias-link); outline-offset: 2px;
 }
 .t3mp-levels { display: flex; align-items: stretch; }
 .t3mp-level {
-  position: relative; flex: 1 1 auto; min-width: 0; margin: 26px 0 0; padding: 0 2px 5px; overflow: visible;
-  display: flex; justify-content: center; border: none; background: none; cursor: pointer;
-  color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; line-height: 15px;
-  overflow-wrap: anywhere; text-align: center; touch-action: manipulation;
+  position: relative; display: flex; justify-content: center; align-items: center; min-width: 0;
+  padding: 0; margin: 0; border: none; background: none; cursor: inherit; text-align: center;
+  color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; line-height: 15px; overflow-wrap: anywhere;
 }
-.t3mp-levels:has(:nth-child(3):last-child) .t3mp-level { flex: 0 1 auto; min-width: 40px; font-size: 12px; }
-.t3mp-levels:has(:nth-child(3):last-child) .t3mp-level:nth-child(2) { flex-grow: 1; }
-/* Reserve the selected weight so changing the selection never moves a tick. */
-.t3mp-level-text { min-width: 0; }
-.t3mp-level-text::after { content: attr(data-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
-.t3mp-level[aria-pressed="true"] { color: var(--dsw-alias-label-primary); font-weight: 600; }
-.t3mp-level:not(:first-child)::before, .t3mp-level:not(:last-child)::after {
-  content: ''; position: absolute; top: -14px; width: 50%; height: 2px; background: var(--t3mp-rail);
+.t3mp-level[aria-pressed="false"]:is([data-target], :enabled:hover) { color: var(--dsw-alias-link); }
+
+/* Equal spacing when the labels fit. Give longer labels a wider cell on narrow screens. */
+.t3mp-effort { padding: 7px 0 9px; }
+.t3mp-effort .t3mp-control-heading { min-height: 22px; }
+.t3mp-effort .t3mp-scale { container-type: inline-size; }
+.t3mp-effort .t3mp-levels {
+  --t3mp-spacing: calc((100cqw - 34px) / var(--t3mp-intervals));
+  justify-content: space-between; padding-top: 26px; border-radius: 4px;
 }
-.t3mp-level::before { left: 0; }
-.t3mp-level::after { right: 0; }
-.t3mp-level[data-past]::before, .t3mp-level[data-past]::after, .t3mp-level[aria-pressed="true"]::before {
-  background: var(--dsw-alias-label-primary);
+.t3mp-effort .t3mp-level {
+  flex: 0 1 34px; min-height: 15px; overflow: visible; letter-spacing: -.012em; font-size: 10.8px;
 }
+.t3mp-effort .t3mp-level:only-child { margin: auto; }
+.t3mp-effort .t3mp-level-text { flex: none; max-width: calc(var(--t3mp-spacing) + 5px); width: max-content; }
+.t3mp-effort .t3mp-level:where(:first-child, :last-child) .t3mp-level-text { max-width: 38px; }
+.t3mp-effort .t3mp-level[aria-pressed="true"] { color: var(--dsw-alias-label-primary); font-weight: 600; }
+@container (max-width: 280px) {
+  .t3mp-effort .t3mp-levels { --t3mp-spacing: 100%; }
+  .t3mp-effort .t3mp-level { flex: 1 1 auto; font-size: 10px; }
+  .t3mp-effort .t3mp-level-text { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+}
+/* Keep the tick positions stable as the active label changes weight. */
+.t3mp-effort .t3mp-level-text::after {
+  content: attr(data-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600;
+}
+.t3mp-track { position: absolute; inset: 0 0 auto; height: 26px; z-index: 1; }
+.t3mp-track:active { cursor: grabbing; }
+.t3mp-effort .t3mp-level:not(:first-child)::before, .t3mp-effort .t3mp-level:not(:last-child)::after {
+  content: ''; position: absolute; top: -14px; width: calc(var(--t3mp-spacing) / 2 + 1px); height: 2px;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 16%, var(--dsw-alias-bg-layer-2));
+}
+.t3mp-level::before { right: 50%; }
+.t3mp-level::after { left: 50%; }
+.t3mp-effort .t3mp-level[data-past]::before, .t3mp-effort .t3mp-level[data-past]::after,
+.t3mp-effort .t3mp-level[aria-pressed="true"]::before { background: var(--t3mp-selected); }
 .t3mp-tick {
-  position: absolute; z-index: 1; left: 50%; top: -13px; transform: translate(-50%, -50%);
-  box-sizing: border-box; width: 8px; height: 8px; background: var(--dsw-alias-bg-layer-2);
-  border-radius: 50%; border: 1.5px solid var(--dsw-alias-label-caption); pointer-events: none;
+  position: absolute; left: 50%; top: -13px; transform: translate(-50%, -50%); z-index: 2;
+  width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-label-caption); pointer-events: none;
 }
-.t3mp-level[data-past] .t3mp-tick { border-color: var(--dsw-alias-label-primary); }
-.t3mp-level[aria-pressed="true"] .t3mp-tick { width: 14px; height: 14px; border: 4px solid currentColor; }
-.t3mp-level:is([data-target], :enabled:hover) .t3mp-tick { box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-link) 18%, transparent); }
-.t3mp-level[aria-pressed="false"]:is([data-target], :enabled:hover) {
-  color: var(--dsw-alias-link); text-decoration: underline; text-underline-offset: 2px;
+.t3mp-level[data-past] .t3mp-tick { background: var(--t3mp-selected); }
+.t3mp-level[aria-pressed="true"] .t3mp-tick {
+  width: 12px; height: 12px; background: var(--t3mp-selected); box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-2);
+}
+.t3mp-effort .t3mp-level:is([data-target], :enabled:hover) .t3mp-tick {
+  background: var(--dsw-alias-link); box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-link) 18%, transparent);
+}
+
+.t3mp-segmented { display: grid; grid-template-columns: 83px minmax(0, 1fr); align-items: center; padding-top: 11px; }
+.t3mp-segmented + .t3mp-segmented { border-top: none; }
+.t3mp-segmented:not(:has(+ .t3mp-segmented)) { padding-bottom: 14px; }
+/* Enlarge the touch area without increasing the visible height of the buttons. */
+.t3mp-segmented .t3mp-scale::before { content: ''; position: absolute; inset: -4px 0; }
+.t3mp-segmented .t3mp-levels { background: var(--t3mp-soft); border-radius: 999px; }
+.t3mp-segmented .t3mp-level { flex: 1 1 0; min-height: 22px; border-radius: 999px; font-size: 11.4px; font-variant-numeric: tabular-nums; }
+.t3mp-segmented .t3mp-level[aria-pressed="true"], .t3mp-model-default[aria-pressed="true"] {
+  background: var(--t3mp-selected); color: var(--dsw-alias-bg-layer-2); font-weight: 550;
 }
 .t3mp-control-row[aria-disabled="true"] { opacity: 0.55; }
 .t3mp-star[aria-disabled="true"], .t3mp-control-row[aria-disabled="true"] * { cursor: default; }

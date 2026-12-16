@@ -283,7 +283,7 @@ try {
         window.lastSend = session.prompt([{ type: 'text', text: 'preserve draft' }], 'queue', undefined, handle.requestId)
       },
       sends, abandons,
-      render(sessionId, running = false, remount = false) {
+      render(sessionId, running = false, remount = false, teamMode = { enabled: false }) {
         if (remount) revision += 1
         const projection = remoteProjection
         if (overlay) overlayRoot.render(h(overlay.component, {
@@ -293,7 +293,7 @@ try {
         root.render(h(seat.component, {
           ...seat.options.inject(sessionId), key: `${sessionId}:${revision}`, locked: false, sessionId,
           t: (name, params) => dictionary[name].replace(/\{(\w+)\}/g, (_, param) => params[param]),
-          useProjection: name => name === 'agentTeam' ? { enabled: false }
+          useProjection: name => name === 'agentTeam' ? teamMode ?? undefined
              : sessionId === remoteSession ? projection : { lastUsed: null },
           useSession: selector => selector({ running, subagent: null }),
           useSessions: selector => selector({ byId: {} }),
@@ -479,7 +479,7 @@ try {
   await reopen()
   for (const slider of [speed, effort, windowSize]) assert.equal(await slider.getAttribute('aria-disabled'), 'true')
   assert.equal(await panel.locator('.t3mp-level:enabled, .t3mp-model-default:enabled').count(), 0)
-  const lockedTrack = panel.locator('.t3mp-track').nth(1)
+  const lockedTrack = panel.locator('.t3mp-segmented .t3mp-scale').first()
   await lockedTrack.scrollIntoViewIfNeeded()
   const lockedBounds = await lockedTrack.boundingBox()
   await page.mouse.click(lockedBounds.x + 5, lockedBounds.y + 13)
@@ -883,7 +883,26 @@ try {
   const rows = page.locator('.t3mp-control-row')
   const defaultButton = page.getByRole('button', { name: '模型默认' })
   assert.equal(await defaultButton.getAttribute('aria-pressed'), 'true')
-  assert.deepEqual(await rows.locator('.t3mp-level-count').allTextContents(), ['6 档', '3 档', '3 档'])
+  assert.doesNotMatch(await page.locator('.t3mp-main').innerText(), /\d+\s*档/)
+  assert.equal(await rows.locator('.t3mp-track').count(), 1)
+  const checkSegments = async () => {
+    const bars = await page.locator('.t3mp-segmented').evaluateAll(nodes => nodes.map(node => {
+      const title = node.querySelector('.t3mp-control-heading').getBoundingClientRect()
+      const bar = node.querySelector('.t3mp-levels').getBoundingClientRect()
+      const selected = node.querySelector('.t3mp-level[aria-pressed="true"]')
+      return {
+        x: bar.x, width: bar.width, height: bar.height,
+        offset: title.y + title.height / 2 - bar.y - bar.height / 2,
+        radius: parseFloat(getComputedStyle(selected).borderRadius),
+      }
+    }))
+    assert.equal(bars.length, 2)
+    assert.deepEqual(bars[0], bars[1])
+    assert.equal(bars[0].height, 22)
+    assert.equal(bars[0].offset, 0)
+    assert.ok(bars[0].radius >= 11)
+  }
+  await checkSegments()
   // This fixture has no favorites service, so budget separately for its warning.
   const overflow = await page.locator('.t3mp-main').evaluate(node => {
     const warning = node.querySelector('.t3mp-error')
@@ -897,27 +916,30 @@ try {
     const row = rows.nth(i)
     const levels = row.locator('.t3mp-level')
     const selected = row.locator('.t3mp-level[aria-pressed="true"]')
-    const track = row.locator('.t3mp-track')
+    const track = row.locator(i === 0 ? '.t3mp-track' : '.t3mp-scale')
     assert.deepEqual(await levels.allTextContents(), names)
-    assert.equal((await track.boundingBox()).height, 26)
+    assert.equal((await track.boundingBox()).height, i === 0 ? 26 : 22)
     await levels.last().click()
     assert.equal(await selected.textContent(), names.at(-1))
     await row.scrollIntoViewIfNeeded()
-    const ticks = await row.locator('.t3mp-tick').evaluateAll(nodes => nodes.map(node => {
+    const ticks = await row.locator(i === 0 ? '.t3mp-tick' : '.t3mp-level').evaluateAll(nodes => nodes.map(node => {
       const rect = node.getBoundingClientRect()
       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
     }))
     const { x, y } = ticks[0]
     const end = ticks.at(-1).x
     const gap = ticks[1].x - x
-    assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className, { x: x + gap * 0.3, y }), 't3mp-track')
+    if (i === 0) {
+      assert.ok(ticks.every((tick, j) => Math.abs(tick.x - (x + j * gap)) < 0.1), 'evenly spaced ticks')
+      assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className, { x: x + gap * 0.3, y }), 't3mp-track')
+    }
     await page.mouse.move(x + gap * 0.3, y)
     await row.locator('.t3mp-level[data-target]').first().waitFor()
     assert.equal(await row.locator('.t3mp-level[data-target]').textContent(), names[0])
     assert.equal(await selected.textContent(), names.at(-1), 'hover leaves the value alone')
     await page.mouse.click(x + gap * 0.3, y)
     assert.equal(await selected.textContent(), names[0])
-    await page.touchscreen.tap(x + gap * 0.7, y - 9)
+    await page.touchscreen.tap(x + gap * 0.7, y - (i === 0 ? 9 : 13))
     assert.equal(await selected.textContent(), names[1])
     await page.mouse.click(end, y)
     assert.equal(await selected.textContent(), names.at(-1))
@@ -934,9 +956,34 @@ try {
   await page.setViewportSize({ width: 320, height: 500 })
   await page.waitForFunction(() => document.querySelector('.t3mp-panel').offsetWidth <= 296)
   assert.ok(await rows.evaluateAll(nodes => nodes.every(row => row.scrollWidth <= row.clientWidth)))
+  await checkSegments()
   await page.keyboard.press('Escape')
   await rows.first().waitFor({ state: 'hidden' })
   waitPosts(writesBefore)
+  // With only two speeds, the button group still spans the same column.
+  getOverride = address => {
+    const value = readControls(address)
+    value.speed.options = ['standard', 'fast']
+    return { json: { ok: true, value } }
+  }
+  await page.evaluate(levels => {
+    window.fixture.setEfforts('two-speeds', levels)
+    window.fixture.render('two-speeds', false, false, null)
+  }, efforts.map((id, i) => ({ id, name: fullCatalog[i] })))
+  await trigger.click()
+  await waitValue('speed', '快速')
+  const segments = page.locator('.t3mp-segmented')
+  assert.deepEqual(await segments.first().locator('.t3mp-level').allTextContents(), ['标准', '快速'])
+  await checkSegments()
+  await page.setViewportSize({ width: 500, height: 600 })
+  await checkSegments()
+  assert.equal((await page.locator('.t3mp-panel').boundingBox()).height, 294)
+  await segments.first().getByRole('button', { name: '标准' }).click()
+  await waitValue('speed', '标准')
+  await page.keyboard.press('Escape')
+  await rows.first().waitFor({ state: 'hidden' })
+  waitPosts(writesBefore)
+  getOverride = undefined
   efforts = previousEfforts
   await page.evaluate(() => window.fixture.setLocale('en'))
 
@@ -1013,8 +1060,7 @@ try {
       await waitValue('speed', 'Fast')
       // Submit through the same pointer paths used by the labeled controls.
       await panel.getByRole('button', { name: 'Ultrafast' }).click()
-      const windowTrack = panel.locator('.t3mp-track').last()
-      await windowTrack.click({ position: { x: (await windowTrack.boundingBox()).width - 5, y: 13 } })
+      await panel.getByRole('button', { name: '872000 tokens' }).click()
       await panel.locator('.t3mp-track').first().click({ position: { x: 5, y: 13 } })
       await page.evaluate(id => window.fixture.send(id), id)
       assert.equal((await sendOutcome()).ok, true)
