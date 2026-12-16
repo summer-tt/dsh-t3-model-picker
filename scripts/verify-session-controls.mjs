@@ -73,7 +73,7 @@ const deferred = () => {
 }
 
 try {
-  const context = await browser.newContext({ viewport: { width: 320, height: 244 } })
+  const context = await browser.newContext({ viewport: { width: 320, height: 244 }, hasTouch: true })
   await context.addCookies([{ name: 'owner-test', value: 'fixture', url: mount, httpOnly: true }])
   const page = await context.newPage()
   page.on('pageerror', error => pageErrors.push(error))
@@ -190,8 +190,8 @@ try {
       defaultEffort: 'medium',
       efforts: ['low', 'medium', 'high'].map(id => ({ id, name: id })),
     }
-    const makeDirectory = sessionId => {
-      const groups = [{ id: provider, name: 'Magpie', models: [model, otherModel].map(id => ({ id, name: id, reasoning })) }]
+    const makeDirectory = (sessionId, modelReasoning = reasoning) => {
+      const groups = [{ id: provider, name: 'Magpie', models: [model, otherModel].map(id => ({ id, name: id, reasoning: modelReasoning })) }]
       let state = { status: 'ready', current: { provider, model }, groups, error: null, failures: [] }
       const listeners = new Set()
       const publish = () => { for (const listener of listeners) listener() }
@@ -245,7 +245,10 @@ try {
     window.startPicker = () => definition.factory(pkg => ({
       react: React, 'react-dom': ReactDOM, '@deepseek-ai/dsh-client-ui-primitives': {},
     })[pkg]).apply({
-      locale: { register: (_, values) => { dictionary = values.en } },
+      locale: { register: (_, values) => {
+        dictionary = values.en
+        window.fixture.setLocale = language => { dictionary = values[language] }
+      } },
       provide() {},
       effect: fn => fn(),
       on: (name, handler) => handlers.set(name, handler),
@@ -296,6 +299,7 @@ try {
           useSessions: selector => selector({ byId: {} }),
         }))
       },
+      setEfforts(sessionId, efforts) { directories.set(sessionId, makeDirectory(sessionId, { efforts })) },
       update(sessionId, selection) { directories.get(sessionId).update(selection) },
       refresh() { handlers.get('settings/document-updated')() },
       relayReconnected() { handlers.get('llm/adapters-updated')() },
@@ -474,6 +478,12 @@ try {
   await page.evaluate(sessionId => window.fixture.render(sessionId, true), legacyRunning)
   await reopen()
   for (const slider of [speed, effort, windowSize]) assert.equal(await slider.getAttribute('aria-disabled'), 'true')
+  assert.equal(await panel.locator('.t3mp-level:enabled, .t3mp-model-default:enabled').count(), 0)
+  const lockedTrack = panel.locator('.t3mp-track').nth(1)
+  await lockedTrack.scrollIntoViewIfNeeded()
+  const lockedBounds = await lockedTrack.boundingBox()
+  await page.mouse.click(lockedBounds.x + 5, lockedBounds.y + 13)
+  assert.equal(await speed.getAttribute('aria-valuetext'), 'Fast')
   await closePicker()
 
   runningEdits = true
@@ -855,8 +865,82 @@ try {
   assert.equal(await trigger.locator('[data-t3mp-speed], [data-t3mp-window]').count(), 0)
   assert.equal(remotePosts().length, 2)
 
+  await closePicker()
+
+  // Exercise the labeled scales with the full catalog and the Chinese locale.
+  const fullCatalog = ['Low', 'Medium', 'High', 'Extra high', 'Max', 'Ultra']
+  const previousEfforts = efforts
+  efforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+  getOverride = undefined
+  await page.setViewportSize({ width: 500, height: 600 })
+  await page.evaluate(levels => {
+    window.fixture.setLocale('zh')
+    window.fixture.setEfforts('labeled', levels)
+    window.fixture.render('labeled')
+  }, efforts.map((id, i) => ({ id, name: fullCatalog[i] })))
+  await trigger.click()
+  await waitValue('speed', '快速')
+  const rows = page.locator('.t3mp-control-row')
+  const defaultButton = page.getByRole('button', { name: '模型默认' })
+  assert.equal(await defaultButton.getAttribute('aria-pressed'), 'true')
+  assert.deepEqual(await rows.locator('.t3mp-level-count').allTextContents(), ['6 档', '3 档', '3 档'])
+  // This fixture has no favorites service, so budget separately for its warning.
+  const overflow = await page.locator('.t3mp-main').evaluate(node => {
+    const warning = node.querySelector('.t3mp-error')
+    const extra = warning ? warning.offsetHeight + parseFloat(getComputedStyle(warning).marginBlockStart)
+      + parseFloat(getComputedStyle(warning).marginBlockEnd) : 0
+    return node.scrollHeight - node.clientHeight - extra
+  })
+  assert.ok(overflow <= 0, `Standard panel overflows by ${overflow}px without the favorites warning`)
+  const writesBefore = posts().length
+  for (const [i, names] of [fullCatalog, ['标准', '快速', '极速'], ['272K', '500K', '872K']].entries()) {
+    const row = rows.nth(i)
+    const levels = row.locator('.t3mp-level')
+    const selected = row.locator('.t3mp-level[aria-pressed="true"]')
+    const track = row.locator('.t3mp-track')
+    assert.deepEqual(await levels.allTextContents(), names)
+    assert.equal((await track.boundingBox()).height, 26)
+    await levels.last().click()
+    assert.equal(await selected.textContent(), names.at(-1))
+    await row.scrollIntoViewIfNeeded()
+    const ticks = await row.locator('.t3mp-tick').evaluateAll(nodes => nodes.map(node => {
+      const rect = node.getBoundingClientRect()
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+    }))
+    const { x, y } = ticks[0]
+    const end = ticks.at(-1).x
+    const gap = ticks[1].x - x
+    assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className, { x: x + gap * 0.3, y }), 't3mp-track')
+    await page.mouse.move(x + gap * 0.3, y)
+    await row.locator('.t3mp-level[data-target]').first().waitFor()
+    assert.equal(await row.locator('.t3mp-level[data-target]').textContent(), names[0])
+    assert.equal(await selected.textContent(), names.at(-1), 'hover leaves the value alone')
+    await page.mouse.click(x + gap * 0.3, y)
+    assert.equal(await selected.textContent(), names[0])
+    await page.touchscreen.tap(x + gap * 0.7, y - 9)
+    assert.equal(await selected.textContent(), names[1])
+    await page.mouse.click(end, y)
+    assert.equal(await selected.textContent(), names.at(-1))
+    await page.mouse.down()
+    await page.mouse.move(x, y + 20, { steps: 5 })
+    assert.equal(await selected.textContent(), names[0], 'drag preview follows the captured pointer')
+    await page.mouse.up()
+    assert.equal(await selected.textContent(), names[0])
+    await page.keyboard.press('ArrowRight')
+    assert.equal(await selected.textContent(), names[1])
+  }
+  await defaultButton.click()
+  assert.equal(await rows.first().locator('[aria-pressed="true"]').textContent(), '模型默认')
+  await page.setViewportSize({ width: 320, height: 500 })
+  await page.waitForFunction(() => document.querySelector('.t3mp-panel').offsetWidth <= 296)
+  assert.ok(await rows.evaluateAll(nodes => nodes.every(row => row.scrollWidth <= row.clientWidth)))
+  await page.keyboard.press('Escape')
+  await rows.first().waitFor({ state: 'hidden' })
+  waitPosts(writesBefore)
+  efforts = previousEfforts
+  await page.evaluate(() => window.fixture.setLocale('en'))
+
   if (process.env.T3_TEST_MAGPIE_DIR) {
-    await closePicker()
     const { apply } = await import(pathToFileURL(join(process.env.T3_TEST_MAGPIE_DIR, 'lib/index.js')))
     const dataDir = await mkdtemp(join(tmpdir(), 'picker-magpie-'))
     const disposers = []
@@ -927,9 +1011,11 @@ try {
       await page.evaluate(id => window.fixture.render(id), id)
       await reopen()
       await waitValue('speed', 'Fast')
-      await choose(speed, 'End')
-      await choose(windowSize, 'End')
-      await choose(effort, 'Home')
+      // Submit through the same pointer paths used by the labeled controls.
+      await panel.getByRole('button', { name: 'Ultrafast' }).click()
+      const windowTrack = panel.locator('.t3mp-track').last()
+      await windowTrack.click({ position: { x: (await windowTrack.boundingBox()).width - 5, y: 13 } })
+      await panel.locator('.t3mp-track').first().click({ position: { x: 5, y: 13 } })
       await page.evaluate(id => window.fixture.send(id), id)
       assert.equal((await sendOutcome()).ok, true)
       assert.deepEqual(writes, [200])

@@ -87,6 +87,9 @@ window.__ModuleLoader__.load({
       'action.dismiss': 'Dismiss',
       'effort.row': 'Reasoning effort',
       'effort.providerDefault': 'Default',
+      'effort.modelDefault': 'Model default',
+      'control.level': '1 level',
+      'control.levels': '{count} levels',
       'speed.row': 'Speed',
       'speed.standard': 'Standard',
       'speed.fast': 'Fast',
@@ -149,6 +152,9 @@ window.__ModuleLoader__.load({
       'action.dismiss': '关闭提示',
       'effort.row': '推理等级',
       'effort.providerDefault': '默认',
+      'effort.modelDefault': '模型默认',
+      'control.level': '1 档',
+      'control.levels': '{count} 档',
       'speed.row': '速度',
       'speed.standard': '标准',
       'speed.fast': '快速',
@@ -1407,33 +1413,105 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function DiscreteSlider({ field, label, options, value, disabled, edit }) {
-      const index = Math.max(0, options.findIndex(option => option.value === value))
-      const shown = options[index]
+    function DiscreteSlider({ field, label, options, value, disabled, edit, t }) {
+      const slider = useRef(null)
+      const stops = useRef(null)
+      const [hover, setHover] = useState(null)
+      const [drag, setDrag] = useState(null)
       const unavailable = disabled || options.length < 2
+      // Keep the native range's keyboard order. Defaults and unlisted current
+      // values have no position on the scale of explicit, selectable levels.
+      const levels = options.filter(option => option.value !== null && option.selectable !== false)
+      const fallback = options.find(option => option.value === null && option.selectable !== false)
+      const current = options.find(option => option.value === value) ?? options[0]
+      const shown = levels.find(level => level.value === drag?.value) ?? current
+      const index = levels.indexOf(shown)
+      const count = levels.length
+      const choose = option => {
+        if (!unavailable && option && option.selectable !== false && option.value !== value) edit(option.value)
+      }
 
-      return h('label', { className: 't3mp-control-row' },
-        h('span', { className: 't3mp-control-label' }, label),
-        h('input', {
-          className: 't3mp-control-slider',
-          'data-t3mp-control': field,
-          type: 'range', min: 0, max: options.length - 1, step: 1, value: index,
-          'aria-label': label,
-          'aria-valuetext': shown.ariaLabel ?? shown.label,
-          'aria-disabled': unavailable || undefined,
-          tabIndex: unavailable ? -1 : undefined,
-          onPointerDown: (event) => { if (unavailable) event.preventDefault() },
-          onChange: (event) => {
-            const selected = options[event.currentTarget.valueAsNumber]
-            if (!unavailable && selected !== undefined && selected.selectable !== false) edit(selected.value)
-          },
-          onKeyDown: (event) => {
-            if (!RANGE_KEYS.has(event.key)) return
-            event.stopPropagation()
-            if (unavailable) event.preventDefault()
-          },
-        }),
-        h('span', { className: 't3mp-control-value', 'aria-hidden': true }, shown.label),
+      // The cells can have different widths. Hit-test their actual tick centers
+      // so a click in a gap follows the closest mark even after a resize.
+      function nearest(event) {
+        const cells = stops.current.children
+        let best = 0
+        let distance = Infinity
+        for (let i = 0; i < cells.length; i++) {
+          const rect = cells[i].getBoundingClientRect()
+          const delta = Math.abs(event.clientX - rect.left - rect.width / 2)
+          if (delta < distance) { best = i; distance = delta }
+        }
+        return levels[best]
+      }
+      function cancelDrag() {
+        setDrag(null)
+        setHover(null)
+      }
+      const track = count === 0 ? null : h('div', {
+        className: 't3mp-track', 'aria-hidden': true,
+        onPointerDown(event) {
+          if (unavailable || !event.isPrimary || event.button !== 0) return
+          // Don't let the following mousedown take focus back from the range.
+          event.preventDefault()
+          event.currentTarget.setPointerCapture(event.pointerId)
+          slider.current.focus({ preventScroll: true })
+          setHover(null)
+          setDrag(nearest(event))
+        },
+        onPointerMove(event) {
+          if (unavailable || !event.isPrimary) return
+          if (event.currentTarget.hasPointerCapture(event.pointerId)) setDrag(nearest(event))
+          else if (event.pointerType === 'mouse') setHover(nearest(event).value)
+        },
+        onPointerLeave: () => setHover(null),
+        onPointerCancel: cancelDrag,
+        onLostPointerCapture: cancelDrag,
+        onPointerUp(event) {
+          if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
+          // A native remote selection starts a request. Submit only the final stop.
+          cancelDrag()
+          choose(nearest(event))
+        },
+      })
+
+      return h('div', { className: 't3mp-control-row', 'aria-disabled': unavailable || undefined },
+        h('div', { className: 't3mp-control-heading' },
+          label,
+          count > 0 && h('span', { className: 't3mp-level-count' },
+            t(count === 1 ? 'control.level' : 'control.levels', { count })),
+          shown.selectable === false && h('span', { className: 't3mp-control-current' }, shown.label),
+          fallback && h('button', {
+            type: 'button', className: 't3mp-model-default', disabled: unavailable,
+            'aria-pressed': shown === fallback, onClick: () => choose(fallback),
+          }, t('effort.modelDefault')),
+        ),
+        count > 0 && h('div', { className: 't3mp-scale' },
+          h('input', {
+            ref: slider, className: 't3mp-control-slider', 'data-t3mp-control': field,
+            type: 'range', min: 0, max: options.length - 1, step: 1, value: options.indexOf(shown),
+            'aria-label': label, 'aria-valuetext': shown.ariaLabel ?? shown.label,
+            'aria-disabled': unavailable || undefined, tabIndex: unavailable ? -1 : undefined,
+            onChange: event => choose(options[event.currentTarget.valueAsNumber]),
+            onKeyDown(event) {
+              if (!RANGE_KEYS.has(event.key)) return
+              event.stopPropagation()
+              if (unavailable || drag) event.preventDefault()
+            },
+          }),
+          h('div', { className: 't3mp-levels', ref: stops }, levels.map((level, i) => h('button', {
+            key: level.value, type: 'button', className: 't3mp-level', tabIndex: -1, disabled: unavailable,
+            'aria-label': level.ariaLabel, 'aria-pressed': i === index,
+            'data-past': i < index || undefined,
+            'data-target': !unavailable && hover === level.value ? true : undefined,
+            onClick() {
+              slider.current.focus({ preventScroll: true })
+              choose(level)
+            },
+          }, h('span', { className: 't3mp-tick' }),
+            h('span', { className: 't3mp-level-text', 'data-label': level.label }, level.label)))),
+          track,
+        ),
       )
     }
 
@@ -2521,7 +2599,7 @@ window.__ModuleLoader__.load({
         const isListed = choices.some(choice => choice.value === value)
         return h(DiscreteSlider, {
           key: `${sessionId}\u0000${provider}\u0000${model}\u0000${field}`,
-          field,
+          field, t,
           label: t(`${field}.row`),
           options: isListed ? choices : [{ value, label: effortLabel, selectable: false }, ...choices],
           value,
@@ -2731,7 +2809,7 @@ window.__ModuleLoader__.load({
 
 .t3mp-search { padding: 8px 8px 0; flex: 0 0 auto; }
 .t3mp-search-inner {
-  display: flex; align-items: center; gap: 6px; height: 30px;
+  box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 30px;
   border-bottom: 1px solid var(--dsw-alias-border-l1); padding-bottom: 10px;
 }
 .t3mp-search-inner:focus-within { border-bottom-color: var(--dsw-alias-border-l3); }
@@ -2742,7 +2820,7 @@ window.__ModuleLoader__.load({
 }
 .t3mp-search-input::placeholder { color: var(--dsw-alias-label-caption); }
 
-.t3mp-list { flex: 1 1 auto; min-height: 56px; overflow-y: auto; overscroll-behavior: contain; padding: 6px 2px 6px 8px; }
+.t3mp-list { box-sizing: border-box; flex: 1 1 auto; min-height: 56px; overflow-y: auto; overscroll-behavior: contain; padding: 6px 2px 6px 8px; }
 .t3mp-status, .t3mp-empty { flex: 0 0 auto; padding: 12px 12px; color: var(--dsw-alias-label-caption); font-size: 12px; }
 .t3mp-error, .t3mp-warning {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -2788,20 +2866,63 @@ window.__ModuleLoader__.load({
 .t3mp-star-on { opacity: 1; color: #eab308; }
 
 .t3mp-control-row {
-  display: grid; grid-template-columns: minmax(0, 6em) minmax(28px, 1fr) minmax(0, 6em);
-  align-items: center; gap: 8px; flex: 0 0 auto;
-  min-height: 34px; padding: 4px 12px; border-top: 1px solid var(--dsw-alias-border-l1);
-  color: var(--dsw-alias-label-primary); font-size: 12px;
+  flex: 0 0 auto; padding: 0 12px; border-top: 1px solid var(--dsw-alias-border-l1);
+  color: var(--dsw-alias-label-primary); font-size: 12px; user-select: none;
+  --t3mp-rail: color-mix(in srgb, var(--dsw-alias-label-primary) 24%, transparent);
 }
-.t3mp-control-label { color: var(--dsw-alias-label-caption); overflow-wrap: anywhere; }
-.t3mp-control-value { text-align: right; overflow-wrap: anywhere; }
-.t3mp-control-slider {
-  width: 100%; min-width: 0; margin: 0; height: 24px;
-  accent-color: var(--dsw-alias-brand-primary); cursor: pointer;
+.t3mp-control-heading {
+  display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px;
+  min-height: 24px; line-height: 18px; font-weight: 500; overflow-wrap: anywhere;
 }
-.t3mp-control-slider:focus-visible { outline: 2px solid var(--dsw-alias-border-l3); outline-offset: 1px; border-radius: 4px; }
-.t3mp-star[aria-disabled="true"] { cursor: default; }
- .t3mp-control-slider[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.t3mp-level-count, .t3mp-control-current { color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 400; }
+.t3mp-model-default {
+  margin-left: auto; padding: 0 6px; font: inherit; font-size: 11px; cursor: pointer;
+  color: inherit; background: transparent; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px;
+}
+.t3mp-model-default:enabled:hover { border-color: var(--dsw-alias-label-secondary); }
+.t3mp-model-default[aria-pressed="true"] { color: var(--dsw-alias-bg-layer-2); background: var(--dsw-alias-label-primary); }
+.t3mp-scale { position: relative; }
+.t3mp-control-slider, .t3mp-track { position: absolute; inset: 0 0 auto; width: 100%; height: 26px; margin: 0; }
+.t3mp-control-slider { opacity: 0; pointer-events: none; }
+.t3mp-track { cursor: pointer; touch-action: none; }
+.t3mp-track:active { cursor: grabbing; }
+.t3mp-control-slider:focus-visible ~ .t3mp-track, .t3mp-model-default:focus-visible {
+  outline: 2px solid var(--dsw-alias-link); outline-offset: 1px; border-radius: 4px;
+}
+.t3mp-levels { display: flex; align-items: stretch; }
+.t3mp-level {
+  position: relative; flex: 1 1 auto; min-width: 0; margin: 26px 0 0; padding: 0 2px 5px; overflow: visible;
+  display: flex; justify-content: center; border: none; background: none; cursor: pointer;
+  color: var(--dsw-alias-label-secondary); font: inherit; font-size: 11px; line-height: 15px;
+  overflow-wrap: anywhere; text-align: center; touch-action: manipulation;
+}
+.t3mp-levels:has(:nth-child(3):last-child) .t3mp-level { flex: 0 1 auto; min-width: 40px; font-size: 12px; }
+.t3mp-levels:has(:nth-child(3):last-child) .t3mp-level:nth-child(2) { flex-grow: 1; }
+/* Reserve the selected weight so changing the selection never moves a tick. */
+.t3mp-level-text { min-width: 0; }
+.t3mp-level-text::after { content: attr(data-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
+.t3mp-level[aria-pressed="true"] { color: var(--dsw-alias-label-primary); font-weight: 600; }
+.t3mp-level:not(:first-child)::before, .t3mp-level:not(:last-child)::after {
+  content: ''; position: absolute; top: -14px; width: 50%; height: 2px; background: var(--t3mp-rail);
+}
+.t3mp-level::before { left: 0; }
+.t3mp-level::after { right: 0; }
+.t3mp-level[data-past]::before, .t3mp-level[data-past]::after, .t3mp-level[aria-pressed="true"]::before {
+  background: var(--dsw-alias-label-primary);
+}
+.t3mp-tick {
+  position: absolute; z-index: 1; left: 50%; top: -13px; transform: translate(-50%, -50%);
+  box-sizing: border-box; width: 8px; height: 8px; background: var(--dsw-alias-bg-layer-2);
+  border-radius: 50%; border: 1.5px solid var(--dsw-alias-label-caption); pointer-events: none;
+}
+.t3mp-level[data-past] .t3mp-tick { border-color: var(--dsw-alias-label-primary); }
+.t3mp-level[aria-pressed="true"] .t3mp-tick { width: 14px; height: 14px; border: 4px solid currentColor; }
+.t3mp-level:is([data-target], :enabled:hover) .t3mp-tick { box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-link) 18%, transparent); }
+.t3mp-level[aria-pressed="false"]:is([data-target], :enabled:hover) {
+  color: var(--dsw-alias-link); text-decoration: underline; text-underline-offset: 2px;
+}
+.t3mp-control-row[aria-disabled="true"] { opacity: 0.55; }
+.t3mp-star[aria-disabled="true"], .t3mp-control-row[aria-disabled="true"] * { cursor: default; }
 .t3mp-team-row {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   flex: 0 0 auto; padding: 8px 12px; border-top: 1px solid var(--dsw-alias-border-l1);
