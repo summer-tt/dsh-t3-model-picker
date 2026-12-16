@@ -288,7 +288,7 @@ try {
         window.lastSend = session.prompt([{ type: 'text', text: 'preserve draft' }], 'queue', undefined, handle.requestId)
       },
       sends, abandons,
-      render(sessionId, running = false, remount = false, teamMode = { enabled: false }) {
+      render(sessionId, running = false, remount = false, teamMode = { enabled: false }, openState = 'open') {
         if (remount) revision += 1
         const projection = remoteProjection
         if (overlay) overlayRoot.render(h(overlay.component, {
@@ -300,12 +300,13 @@ try {
           t: (name, params) => dictionary[name].replace(/\{(\w+)\}/g, (_, param) => params[param]),
           useProjection: name => name === 'agentTeam' ? teamMode ?? undefined
              : sessionId === remoteSession ? projection : { lastUsed: null },
-          useSession: selector => selector({ running, subagent: null }),
+          useSession: selector => selector({ running, openState, subagent: null }),
           useSessions: selector => selector({ byId: {} }),
         }))
       },
       setEfforts(sessionId, efforts) { directories.set(sessionId, makeDirectory(sessionId, { efforts })) },
       update(sessionId, selection) { directories.get(sessionId).update(selection) },
+      added(sessionId, agentAvailable) { handlers.get('api-session/added')?.({ sessionId, agentAvailable }) },
       refresh() { handlers.get('settings/document-updated')() },
       relayReconnected() { handlers.get('llm/adapters-updated')() },
       reset() { handlers.get('connection/reset')() },
@@ -461,6 +462,155 @@ try {
   assert.equal(gets(key(flagSession)).length, 2)
   availability = { speed: true, contextWindow: true }
 
+  // Local sessions can be visible before the Host has promoted their Agent.
+  const inactive = { status: 404, json: { ok: false, error: 'Session is not active' } }
+  const controlsError = trigger.locator('[data-t3mp-controls-error]')
+  const renderLocal = (id, running = false, openState = 'open') => page.evaluate(
+    ([id, running, state]) => window.fixture.render(id, running, false, undefined, state), [id, running, openState],
+  )
+  const expectControls = async (speed, size) => {
+    await trigger.locator(`[data-t3mp-speed="${speed}"]`).waitFor()
+    await trigger.locator(`[data-t3mp-window="${size}"]`).waitFor()
+  }
+  const cold = 'local-cold'
+  getOverride = address => address === key(cold) && gets(address).length === 1 ? inactive : undefined
+  await renderLocal(cold)
+  await expectControls('fast', 500000)
+  assert.equal(gets(key(cold)).length, 2, 'a local inactive session recovers without opening the menu')
+  assert.equal(await controlsError.count(), 0)
+  assert.equal(await panel.count(), 0)
+
+  // Hold just the two backoff delays so a switch always lands before the next read.
+  await page.evaluate(() => {
+    const { setTimeout, clearTimeout } = window
+    const retries = window.fixture.retries = new Map()
+    let id = 0
+    window.setTimeout = (callback, ms, ...args) => {
+      if (ms !== 250 && ms !== 750) return setTimeout(callback, ms, ...args)
+      retries.set(--id, { ms, run: () => callback(...args) })
+      return id
+    }
+    window.clearTimeout = id => { if (!retries.delete(id)) clearTimeout(id) }
+    window.fixture.restoreTimers = () => Object.assign(window, { setTimeout, clearTimeout })
+  })
+  const waitRetry = () => page.waitForFunction(() => window.fixture.retries.size > 0)
+  const retryCount = () => page.evaluate(() => window.fixture.retries.size)
+  const unavailable = { status: 503, json: { ok: false, error: 'Fixture unavailable' } }
+  const exhausted = 'local-exhausted'
+  getOverride = () => inactive
+  await renderLocal(exhausted)
+  for (const ms of [250, 750]) {
+    await waitRetry()
+    assert.equal(await retryCount(), 1)
+    assert.equal(await page.evaluate(() => {
+      const [[id, retry]] = window.fixture.retries
+      window.fixture.retries.delete(id)
+      retry.run()
+      return retry.ms
+    }), ms)
+  }
+  await controlsError.waitFor()
+  assert.equal(gets(key(exhausted)).length, 3)
+  assert.equal(await retryCount(), 0)
+  for (const attr of ['title', 'aria-label']) {
+    const text = await trigger.getAttribute(attr)
+    assert.match(text, /controls/i)
+    assert.match(text, /unavailable|not loaded|could not load|failed|error/i)
+  }
+  // Opening the menu refreshes controls too. Let that read fail before retrying manually.
+  getOverride = () => unavailable
+  await trigger.click()
+  const loadAlert = panel.getByRole('alert').filter({ hasText: 'Fixture unavailable' })
+  await loadAlert.waitFor()
+  getOverride = undefined
+  await loadAlert.locator('.t3mp-retry').click()
+  await waitValue('speed', 'Fast')
+  await waitValue('contextWindow', '500000 tokens')
+  assert.equal(await controlsError.count(), 0)
+  assert.equal(await loadAlert.count(), 0)
+  await closePicker()
+
+  for (const change of ['session', 'model']) {
+    const id = `local-switch-${change}`
+    const nextId = change === 'session' ? `${id}-next` : id
+    const nextModel = change === 'model' ? otherModel : model
+    preferences.set(key(id), { speed: 'ultrafast', contextWindow: 872000 })
+    await renderLocal(id)
+    await expectControls('ultrafast', 872000)
+    getOverride = address => address === key(id) ? inactive : undefined
+    await page.evaluate(() => window.fixture.refresh())
+    await waitRetry()
+    await expectControls('ultrafast', 872000)
+    const held = deferred()
+    const next = key(nextId, nextModel)
+    delays.set(`GET ${next}`, held)
+    const read = page.waitForRequest(request => {
+      const params = new URL(request.url()).searchParams
+      return key(params.get('sessionId'), params.get('model')) === next
+    })
+    if (change === 'session') await renderLocal(nextId)
+    else await page.evaluate(([id, model]) => window.fixture.update(id, { model }), [id, nextModel])
+    await read
+    assert.equal(await retryCount(), 0, `switching ${change} cancels the inactive retry`)
+    assert.equal(await trigger.locator('[data-t3mp-speed], [data-t3mp-window], [data-t3mp-controls-error]').count(), 0)
+    held.release()
+    delays.delete(`GET ${next}`)
+    await expectControls('fast', 500000)
+    assert.equal(gets(key(id)).length, 2)
+    getOverride = undefined
+  }
+  await page.evaluate(() => { window.fixture.restoreTimers() })
+
+  // None of these transitions changes the model or remounts the picker.
+  const added = (id, available) => page.evaluate(async ([id, available]) => {
+    window.fixture.added(id, available)
+    await new Promise(requestAnimationFrame)
+  }, [id, available])
+  // Agent readiness can race the initial GET. Only a failed read needs a follow-up.
+  for (const status of [200, 503]) {
+    const id = `local-ready-during-${status}`
+    const address = key(id)
+    const held = deferred()
+    delays.set(`GET ${address}`, held)
+    getOverride = target => target === address && status === 503 && gets(target).length === 1 ? unavailable : undefined
+    const read = page.waitForRequest(request => new URL(request.url()).searchParams.get('sessionId') === id)
+    await renderLocal(id)
+    await read
+    await added(id, true)
+    assert.equal(gets(address).length, 1, 'readiness must not start a parallel GET')
+    delays.delete(`GET ${address}`)
+    held.release()
+    await expectControls('fast', 500000)
+    assert.equal(gets(address).length, status === 200 ? 1 : 2, `readiness during HTTP ${status}`)
+    assert.equal(await controlsError.count(), 0)
+    getOverride = undefined
+  }
+  for (const event of ['open', 'running', 'added']) {
+    const id = `local-ready-${event}`
+    getOverride = () => unavailable
+    await renderLocal(id, false, event === 'open' ? 'loading' : 'open')
+    await controlsError.waitFor()
+    assert.equal(gets(key(id)).length, 1)
+    getOverride = undefined
+    if (event === 'added') {
+      await added('unrelated-session', true)
+      await added(id, false)
+      assert.equal(gets(key(id)).length, 1)
+      await added(id, true)
+    } else await renderLocal(id, event === 'running')
+    await expectControls('fast', 500000)
+    assert.equal(await controlsError.count(), 0)
+    assert.equal(await panel.count(), 0)
+    await added(id, true)
+    assert.equal(gets(key(id)).length, 2, `${event} restores missing controls only once`)
+  }
+
+  getOverride = () => unavailable
+  await page.evaluate(() => window.fixture.refresh())
+  await controlsError.waitFor()
+  await expectControls('fast', 500000)
+  getOverride = undefined
+
   batch = false
   await page.evaluate(sessionId => window.fixture.render(sessionId, false, true), sessionB)
   await trigger.click()
@@ -469,10 +619,13 @@ try {
   const legacyPost = page.waitForRequest(request => request.method() === 'POST')
   await closePicker()
   assert.deepEqual((await legacyPost).postDataJSON(), { sessionId: sessionB, provider, model, field: 'speed', value: 'ultrafast' })
-  getOverride = () => ({ status: 404, json: null })
+  getOverride = () => ({ status: 404, json: {} })
   await page.evaluate(sessionId => window.fixture.render(sessionId, false, true), sessionB + '-no-api')
   await trigger.click()
   await effort.waitFor()
+  await page.waitForFunction(() => !document.querySelector('.t3mp-status'))
+  assert.equal(await controlsError.count(), 0, 'a missing controls endpoint is not a session failure')
+  assert.equal(await panel.getByRole('alert').filter({ hasText: /session controls/i }).count(), 0)
   await choose(effort, 'End')
   await closePicker()
   await page.waitForFunction(() => window.fixture.selectCalls.some(selection => selection.reasoningEffort === 'high'))

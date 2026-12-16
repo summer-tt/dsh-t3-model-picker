@@ -102,6 +102,9 @@ window.__ModuleLoader__.load({
       'warning.windowUnknown': 'The host could not use the smaller window.',
       'status.switchingModel': 'Switching model…',
       'status.controlsLoading': 'Loading session controls…',
+      'trigger.controlsError': 'Session controls unavailable. Open the model picker to retry.',
+      'trigger.controlsStale': 'Showing the last confirmed session controls. Open the model picker to retry.',
+      'error.sessionInactive': 'The session is not active yet.',
       'error.controlsLoad': 'Could not load session controls: {message}',
       'error.controlsSave': 'Could not save session controls: {message}',
       'error.controlsSendBlocked': 'Open the model picker to restore or discard unsaved settings before sending. {message}',
@@ -167,6 +170,9 @@ window.__ModuleLoader__.load({
       'warning.windowUnknown': 'Host 无法使用缩小后的窗口。',
       'status.switchingModel': '正在切换模型…',
       'status.controlsLoading': '正在加载会话控件…',
+      'trigger.controlsError': '会话设置未加载，请打开模型菜单重试。',
+      'trigger.controlsStale': '刷新失败，当前显示上次确认的会话设置。请打开模型菜单重试。',
+      'error.sessionInactive': '会话尚未激活。',
       'error.controlsLoad': '会话控件加载失败：{message}',
       'error.controlsSave': '会话设置保存失败：{message}',
       'error.controlsSendBlocked': '请打开模型菜单，恢复或放弃未保存的设置后再发送。{message}',
@@ -747,7 +753,7 @@ window.__ModuleLoader__.load({
     }
 
     const WINDOW_REFRESH_MS = 1000
-    const SESSION_INACTIVE = Symbol('remote session inactive')
+    const SESSION_INACTIVE = Symbol('session inactive')
     const INACTIVE_RETRY_MS = [250, 750]
     const WINDOW_REASON_KEYS = new Map([
       ['unavailable', 'warning.windowUnavailable'],
@@ -850,7 +856,7 @@ window.__ModuleLoader__.load({
         if (remote && missingEndpoint && (gatewayError?.code === 'remote-unsupported'
           || (gatewayError === undefined && hostError === undefined))) return null
         if (remote && response.status === 404 && hostError === 'Session not found') return null
-        if (remote && response.status === 404 && hostError === 'Session is not active') return SESSION_INACTIVE
+        if (response.status === 404 && hostError === 'Session is not active') return SESSION_INACTIVE
       }
       if (!response.ok || payload?.ok === false) {
         const error = new Error(hostError || gatewayError?.message || gatewayError?.code || `HTTP ${response.status}`)
@@ -871,6 +877,7 @@ window.__ModuleLoader__.load({
     }
 
     function controlErrorMessage(error, t) {
+      if (error === SESSION_INACTIVE) return t('error.sessionInactive')
       if (error?.message === 'invalid-session-controls') return t('error.controlsInvalid')
       if (error?.name === 'TimeoutError') return t('error.controlsTimeout')
       if (error?.code === 'session/writer-held') return t('error.sessionInUse')
@@ -1034,6 +1041,9 @@ window.__ModuleLoader__.load({
       let sessions = new WeakMap()
       let generation = 0
       const active = new Set()
+      // More than one composer can show the same binding and route.
+      const localReaders = new Map()
+      const canRetry = entry => localReaders.has(entry) || entry.isCurrent?.()
       const listeners = new Set()
       const seenWarnings = new Set()
       let version = 0
@@ -1044,6 +1054,7 @@ window.__ModuleLoader__.load({
       const captureDisplay = entry => entry.displayScopes?.values().next().value?.()
       const confirm = (entry, confirmed, scope, saved = false) => {
         entry.confirmed = confirmed
+        entry.inactive = false
         entry.confirmedAuthority = scope?.authority
         entry.confirmedProjectionEffort = scope?.projectedEffort
         entry.displayRejected = false
@@ -1089,31 +1100,33 @@ window.__ModuleLoader__.load({
 
       // A refresh that started before a save cannot publish over that save's receipt.
       const load = (entry, mode, retry = 0) => {
+        if (entry.session.signal.aborted || (mode !== undefined && (entry.inactive || entry.confirmed?.pendingWindow === undefined))) return
         window.clearTimeout(entry.inactiveRetry)
-        if (entry.session.signal.aborted || (mode !== undefined && entry.confirmed?.pendingWindow === undefined)) return
         if (entry.reading || entry.pending.length > 0 || entry.unknown) {
           if (mode !== 'poll') entry.refreshRequested = true
           return
         }
         entry.refreshRequested = false
         const scope = captureDisplay(entry)
-        const tag = {}
+        const tag = { retryOnFailure: false }
         entry.reading = tag
         void requestSessionControls(entry.address, entry.session.signal).then((confirmed) => {
           if (entry.session.signal.aborted || entry.reading !== tag || entry.refreshRequested) return
-          if (confirmed === SESSION_INACTIVE) {
-            // Keep trigger-only data while the cold Agent starts, but clear live options.
-            confirm(entry, null)
-            entry.inactive = true
-          } else {
-            confirm(entry, confirmed, scope)
-            entry.inactive = false
-          }
           entry.loadError = undefined
-          if (confirmed === SESSION_INACTIVE && retry < INACTIVE_RETRY_MS.length && entry.isCurrent?.()) {
+          if (confirmed !== SESSION_INACTIVE) {
+            confirm(entry, confirmed, scope)
+            return
+          }
+          // Remote labels have a separate authorization-scoped cache. Local
+          // values stay with this binding and model while its agent starts.
+          if (entry.address.sessionId.startsWith('zr~')) confirm(entry, null)
+          entry.inactive = true
+          if (retry < INACTIVE_RETRY_MS.length && canRetry(entry)) {
             entry.inactiveRetry = window.setTimeout(() => {
-              if (entry.isCurrent?.()) load(entry, undefined, retry + 1)
+              if (canRetry(entry)) load(entry, undefined, retry + 1)
             }, INACTIVE_RETRY_MS[retry])
+          } else if (localReaders.has(entry)) {
+            entry.loadError = SESSION_INACTIVE
           }
         }, (error) => {
           if (entry.session.signal.aborted || entry.reading !== tag) return
@@ -1124,7 +1137,16 @@ window.__ModuleLoader__.load({
           entry.reading = undefined
           publish()
           if (entry.refreshRequested) load(entry)
+          else if (tag.retryOnFailure) recoverLocal(entry)
         })
+      }
+
+      // Activation, opening and the first running status can arrive together.
+      // Accept a successful in-flight read and only follow up if it failed.
+      const recoverLocal = entry => {
+        if (!localReaders.has(entry) || entry.unknown || entry.pending.length) return
+        if (entry.reading) entry.reading.retryOnFailure = true
+        else if (entry.inactive || entry.loadError !== undefined) load(entry)
       }
 
       // An uncertain write must be followed by a complete read under the same connection.
@@ -1337,6 +1359,23 @@ window.__ModuleLoader__.load({
       return {
         route,
         load,
+        recoverLocal,
+        agentAvailable(sessionId) {
+          for (const entry of localReaders.keys()) {
+            if (entry.address.sessionId === sessionId) recoverLocal(entry)
+          }
+        },
+        watchLocal(entry) {
+          localReaders.set(entry, (localReaders.get(entry) ?? 0) + 1)
+          return () => {
+            const count = localReaders.get(entry)
+            if (count > 1) localReaders.set(entry, count - 1)
+            else {
+              localReaders.delete(entry)
+              window.clearTimeout(entry.inactiveRetry)
+            }
+          }
+        },
         discard,
         retry(entry) {
           if (!entry.unknown) { load(entry); return }
@@ -1410,6 +1449,8 @@ window.__ModuleLoader__.load({
         },
         reset() {
           controller.abort(new Error('Session connection changed'))
+          for (const entry of localReaders.keys()) window.clearTimeout(entry.inactiveRetry)
+          localReaders.clear()
           for (const session of active) {
             session.cycle.reject(session.signal.reason)
             session.cycle = undefined
@@ -1681,9 +1722,10 @@ window.__ModuleLoader__.load({
       const modelSelection = useProjection('modelSelection')
       const addressedChild = useSession(snapshot => snapshot.subagent != null)
       const running = useSession(snapshot => snapshot.running === true)
+      const sessionOpen = useSession(snapshot => snapshot.openState === 'open')
       const listedChild = useSessions(snapshot => snapshot.byId[sessionId]?.origin === 'subagent')
       return h(ModelPicker, {
-        ...props, load, state, catalog, setTeamEnabled, teamMode, modelSelection, running,
+        ...props, load, state, catalog, setTeamEnabled, teamMode, modelSelection, running, sessionOpen,
         showTeam: !props.child && !addressedChild && !listedChild,
       })
     }
@@ -1848,7 +1890,7 @@ window.__ModuleLoader__.load({
     function ModelPicker({
       locked, available, directory = EMPTY_DIRECTORY, state, catalog, load, select, favorites = EMPTY_FAVORITES_STORE,
       favoriteState: controlledFavorites, toggleFavorite = favorites.toggle, reloadFavorites = favorites.refresh,
-      setTeamEnabled, teamMode, modelSelection, showTeam, child = false, running = false,
+      setTeamEnabled, teamMode, modelSelection, showTeam, child = false, running = false, sessionOpen = false,
       controlOperations, guard, getBinding = NO_BINDING, remoteControls, remoteDisplay, rememberLabel, projectedEffort, waitForSelection,
       pendingTarget: selectionTarget, applySelection,
       modelControls, modelControlSelection, onSelectModelControl,
@@ -1987,6 +2029,9 @@ window.__ModuleLoader__.load({
       const entry = controlOperations?.route(binding, address) ?? null
       const confirmed = entry?.confirmed
       useLayoutEffect(() => {
+        if (entry !== null && localAddress !== null) return controlOperations.watchLocal(entry)
+      }, [controlOperations, entry, localAddress])
+      useLayoutEffect(() => {
         if (entry === null || remoteControls === undefined) return
         const isCurrent = () => remoteControls.isAddressCurrent(entry.address)
         entry.isCurrent = isCurrent
@@ -2012,7 +2057,7 @@ window.__ModuleLoader__.load({
       const batchEnabled = canGuard && confirmed?.batch === true
       const pending = entry?.pending ?? []
       const pendingChanges = Object.assign({}, ...pending.map(batch => batch.changes))
-      const pendingWindowId = confirmed?.pendingWindow?.id
+      const pendingWindowId = entry?.inactive ? undefined : confirmed?.pendingWindow?.id
       const draftControls = draftMode && current !== null && record(modelControls) ? modelControls : undefined
       const draftSpeed = validControl(draftControls?.speed, speed => SPEEDS.has(speed)) ? draftControls.speed : undefined
       const draftWindow = validControl(draftControls?.contextWindow, validTokens) ? draftControls.contextWindow : undefined
@@ -2033,7 +2078,12 @@ window.__ModuleLoader__.load({
       const menuBatch = canGuard && menuControls?.batch === true
       const nativeRemoteEffort = remoteControls !== undefined && menuControls?.batch !== true
       const remoteControlsLocked = remoteControls !== undefined && (!canGuard || entry?.loadError !== undefined)
+      // Cached controls can still identify the last confirmed values, but
+      // their revision is not a fresh basis for editing a local session.
+      const staleLocalControls = localAddress !== null && entry?.loadError !== undefined
+        && (confirmed?.batch === true || confirmed?.speed !== undefined || confirmed?.contextWindow !== undefined)
       const controlsLocked = locked || controlsBusy || teamPending
+        || staleLocalControls || (localAddress !== null && entry?.inactive === true)
         || (running && !(menuBatch && confirmed?.runningEdits === true && menuControls.runningEdits === true))
       const { efforts, speed, contextWindow } = menuControls ?? {}
       const loadingControls = entry !== null && confirmed === undefined && entry.loadError === undefined
@@ -2070,9 +2120,12 @@ window.__ModuleLoader__.load({
       const windowLabel = busy || shownWindow === undefined ? undefined
         : t('contextWindow.tokens', { count: shownWindow })
       const speedLabel = busy || shownSpeed === undefined ? undefined : t(`speed.${shownSpeed}`)
+      const controlsError = !busy && localAddress !== null && entry?.loadError !== undefined
+        ? t(windowLabel || speedLabel ? 'trigger.controlsStale' : 'trigger.controlsError') : undefined
       const controlLabels = [
         windowLabel && t('trigger.control', { label: t('contextWindow.row'), value: windowLabel }),
         speedLabel && t('trigger.control', { label: t('speed.row'), value: speedLabel }),
+        controlsError,
       ].filter(Boolean)
       const triggerSelection = displaySelection ?? remoteDisplay ?? null
       const triggerRow = currentRow ?? (triggerSelection === null ? undefined
@@ -2162,6 +2215,13 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (entry !== null) controlOperations.load(entry)
       }, [entry, catalog.controlsRevision, controlOperations, projectedEffort, remoteControls])
+      const previousLocal = useRef(null)
+      useEffect(() => {
+        const previous = previousLocal.current
+        previousLocal.current = { entry, sessionOpen, running }
+        if (localAddress === null || entry === null || previous?.entry !== entry) return
+        if ((sessionOpen && !previous.sessionOpen) || (running && !previous.running)) controlOperations.recoverLocal(entry)
+      }, [controlOperations, entry, localAddress, running, sessionOpen])
       useEffect(() => {
         if (entry === null || pendingWindowId === undefined) return
         if (!running) {
@@ -2749,6 +2809,7 @@ window.__ModuleLoader__.load({
             className: 't3mp-trigger-window', 'data-t3mp-window': shownWindow, 'aria-hidden': true,
           }, shownWindow % 1000 === 0 ? t('contextWindow.short', { count: shownWindow / 1000 }) : String(shownWindow)),
           speedLabel === undefined || shownSpeed === 'standard' ? null : h(SpeedIcon, { speed: shownSpeed }),
+          controlsError && h('span', { 'data-t3mp-controls-error': '', title: controlsError, 'aria-hidden': true }, '!'),
           h(ChevronDownIcon, { className: open ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }),
         ),
         open ? ReactDOM.createPortal(panel, document.body) : null,
@@ -2798,6 +2859,10 @@ window.__ModuleLoader__.load({
   text-overflow: ellipsis; white-space: nowrap;
 }
 .t3mp-trigger-window, .t3mp-trigger-speed { flex: 0 0 auto; }
+.t3mp-trigger [data-t3mp-controls-error] {
+  flex: none; width: 14px; line-height: 14px; text-align: center; font-size: 11px; font-weight: 700;
+  color: var(--dsw-alias-state-warn-primary); border: 1px solid currentColor; border-radius: 50%;
+}
 .t3mp-trigger-window { font-variant-numeric: tabular-nums; font-size: 11px; white-space: nowrap; }
 .t3mp-trigger > .t3mp-badge { min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; }
 .t3mp-unsaved { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 8px; font-size: 12px; }
@@ -3293,6 +3358,9 @@ window.__ModuleLoader__.load({
       })
       ctx.remote.$on('api-session/history-unshared', (invalidation) => remoteDisplay.invalidate(invalidation))
       ctx.remote.$on('api-session/removed', (id) => remoteDisplay.removeSession(id))
+      ctx.remote.$on('api-session/added', summary => {
+        if (summary.agentAvailable === true) controlOperations.agentAvailable(summary.sessionId)
+      })
       const endDisplayAuthority = ({ generation }) => {
         if (generation === undefined || generation !== connectionGeneration?.getSnapshot()?.id) return
         rejectedGeneration = generation
