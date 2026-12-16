@@ -47,13 +47,14 @@ model directory. T3 Code is
 - **Immediate model switch.** Picking another model keeps the picker open and immediately updates the composer's model button. The picker saves edits for the previous model before switching and loads the new model's controls after confirmation. The composer waits for the switch before sending. A failed or timed-out switch restores the previous model, keeps the message draft, and uses the native DSH notification.
 - **Edits during a run.** When the Magpie Connect host advertises running edits for the selected model, you can adjust speed, reasoning effort, and the context window while the session runs. The composer shows the effective window while the context buttons keep your choice. If the host cannot apply a smaller window, DSH shows a notification with the retained window and keeps the other saved edits. Older hosts keep the controls read-only during a run.
 - **Agent teamwork.** The picker footer shows a root session's saved Team
-  setting when the host exposes Agent Teams. The switch is available regardless
-  of the model's effort levels. Disabling Team after a model request opens
+  setting when the host exposes Agent Teams. Expand **Team settings** to read
+  how the shared task board affects token usage. The switch is available
+  regardless of the model's effort levels. Disabling Team after a request opens
   a confirmation using the host's in-app warning dialog.
 
 ## Install
 
-For session controls, install the matching T3 and Magpie Connect forks from Git in the Web profile. In `1.1.0+3.0`, `1.1.0` identifies the upstream base and `+3.0` identifies the fork revision. Pin the Git commit for repeatable installs. `pnpm pack` can strip the revision from the package version.
+For session controls, install the matching T3 and Magpie Connect forks from Git in the Web profile. In `1.1.0+3.1`, `1.1.0` identifies the upstream base and `+3.1` identifies the fork revision. Pin the Git commit for repeatable installs. `pnpm pack` can strip the revision from the package version.
 
 The earlier logo-only release can be installed with:
 
@@ -78,8 +79,14 @@ priority renders, so this plugin registers at `-1` and the shipped
 `ModelSelect` at its default `0` stops rendering.
 
 Both read the *same* per-session model directory (`ctx.modelDirectories`), which
-is also what the `/model` command popup uses. A model chosen here is what those
-surfaces show next, and a selection made there is what this picker highlights.
+is also what the `/model` command popup uses. The matching RC2 fork uses
+`remote.models.catalog()` for availability, `session.selectSessionModel` for
+ordinary sessions and `subagents.selectModelByUser` for continuable children.
+Choosing a model leaves other sessions and the global default unchanged.
+Zen Remote keeps its Host-specific catalog and favorites. A remote child uses
+the subagent RPC with its own virtual session ID and a provider on the same Host.
+On continuable children, effort changes also use the subagent RPC. Magpie
+still handles speed and context window changes for supported models.
 
 | File | Role |
 |---|---|
@@ -155,9 +162,9 @@ Four deliberate departures, all recorded in `client.js`:
 
 ## Known limits
 
-- The picker needs a session-scoped model directory. Addressed subagent
-  sessions expose none, so the seat stays absent there and the chord has
-  nothing to open.
+- Only ordinary sessions and continuable subagents offer model selection.
+  Other subagent modes have no picker or keyboard shortcut. Team controls
+  belong to local root sessions.
 - Jump chords stay open-only, as in T3. `Cmd`/`Ctrl`+`Shift`+`M` is the one
   chord that works with the card closed.
 - The effort footer only ever shows models whose provider advertises reasoning

@@ -33,7 +33,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const ReactDOM = require('react-dom')
-    const { Button, IconWarningOutlineRegular, Modal, Toast } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Button, IconWarningOutlineRegular, Modal, Toast } = require('@deepseek-ai/dsh-client-ui-primitives/client')
 
     const h = React.createElement
     const {
@@ -111,6 +111,8 @@ window.__ModuleLoader__.load({
       'error.controlsInvalid': 'Invalid session controls response',
       'error.controlsTimeout': 'Request timed out',
       'team.label': 'Enable agent teamwork',
+      'team.settings': 'Team settings',
+      'team.description': 'Agents can coordinate work with a shared task board in this session. This can increase token usage.',
       'team.disableTitle': 'Disable agent teamwork?',
       'team.disableDescription': 'Disabling agent teamwork during a conversation stops the use of shared task tools and team coordination instructions.',
       'team.disableWarning': 'Disabling it may affect cache reuse, increase subsequent token usage and costs, and affect collaboration on the current task.',
@@ -174,6 +176,8 @@ window.__ModuleLoader__.load({
       'error.controlsInvalid': '会话控件返回的数据无效',
       'error.controlsTimeout': '请求超时',
       'team.label': '启用智能体团队协作',
+      'team.settings': '团队设置',
+      'team.description': '智能体可以在当前会话中通过共享任务板协调分工和进度，这可能会增加 token 用量。',
       'team.disableTitle': '确认停用智能体团队协作？',
       'team.disableDescription': '对话过程中停用智能体团队协作，将停止共享任务工具和团队协调指令。',
       'team.disableWarning': '停用后可能影响缓存复用、增加后续 token 用量与开销，并影响当前任务的协作效果。',
@@ -568,7 +572,7 @@ window.__ModuleLoader__.load({
     const EMPTY_CATALOG = { value: null, error: null }
     const EMPTY_FAVORITES = { entries: EMPTY_LIST, pending: EMPTY_PENDING, writable: false, error: null }
 
-    function createSessionHost(sessionId, report) {
+    function createSessionHost(sessionId, report, selectChild) {
       const catalog = createPickerStore(EMPTY_CATALOG)
       const favoriteStore = createPickerStore(EMPTY_FAVORITES)
       let connection
@@ -649,7 +653,10 @@ window.__ModuleLoader__.load({
         async select(selection) {
           const signal = connection?.signal
           if (signal === undefined || !originalProvider(selection.provider)) throw new Error('Model selection unavailable')
-          const value = await requestSessionHost(sessionId, 'selectSessionModel', signal, selection)
+          const value = selectChild === undefined
+            ? await requestSessionHost(sessionId, 'selectSessionModel', signal, selection)
+            : await selectChild(selection, signal)
+          signal.throwIfAborted()
           const selected = originalSelection(value?.selected)
           if (selected?.provider !== selection.provider || selected.model !== selection.model) {
             throw new Error('Invalid model selection response')
@@ -664,7 +671,7 @@ window.__ModuleLoader__.load({
     /**
      * The Host catalog's routable provider list, which is what marks a
      * provider "Unavailable" in the picker. The shared model directory does
-     * not carry it, so this reads the same `session/modelCatalog` RPC once
+     * not carry it, so this reads the same `models/catalog` RPC once
      * per Host generation and refreshes on the events that can change it.
      *
      * @param remote - the client remote service.
@@ -674,24 +681,28 @@ window.__ModuleLoader__.load({
       let value = { status: 'idle', providers: [], controlsRevision: 0 }
       const listeners = new Set()
       let inflight
+      let generation = 0
       const publish = (next) => {
         value = { ...value, ...next }
         for (const listener of [...listeners]) listener()
       }
       const load = () => {
         if (inflight !== undefined) return inflight
+        const current = generation
         publish({ status: 'loading', providers: value.providers })
         inflight = Promise.resolve()
-          .then(() => remote.session.modelCatalog())
+          .then(() => remote.models.catalog())
           .then((response) => {
+            if (generation !== current) return
             if (!response.ok) throw new Error(`${response.error.code}: ${response.error.message}`)
             publish({ status: 'ready', providers: response.value.routableProviders.filter(originalProvider) })
           })
           .catch((error) => {
+            if (generation !== current) return
             console.warn('[t3-model-picker] provider availability unavailable:', error)
             publish({ status: 'error', providers: [] })
           })
-          .finally(() => { inflight = undefined })
+          .finally(() => { if (generation === current) inflight = undefined })
         return inflight
       }
       return {
@@ -702,6 +713,8 @@ window.__ModuleLoader__.load({
         },
         load,
         refresh() {
+          generation += 1
+          inflight = undefined
           publish({ controlsRevision: value.controlsRevision + 1 })
           void load()
         },
@@ -1286,7 +1299,7 @@ window.__ModuleLoader__.load({
           ? new Error(`${error.code}: ${error.message}`) : error)
       }
 
-      const waitForModel = async (directory, target, connectionSignal) => {
+      const waitForModel = async (directory, target, connectionSignal, effortChange) => {
         const signal = AbortSignal.any([connectionSignal, AbortSignal.timeout(10_000)])
         signal.throwIfAborted()
         let unsubscribe
@@ -1300,7 +1313,8 @@ window.__ModuleLoader__.load({
               const { current, status, error } = directory.getSnapshot()
               if (status === 'error') {
                 reject(new Error(error ?? 'Model selection unavailable'))
-              } else if (status !== 'selecting' && current?.provider === target.provider && current.model === target.model) {
+              } else if (status !== 'selecting' && current?.provider === target.provider && current.model === target.model
+                && (!effortChange || current.reasoningEffort === target.reasoningEffort)) {
                 resolve()
               } else if (status === 'ready' && current !== null) {
                 // Allow the durable projection to arrive shortly after the RPC receipt.
@@ -1373,7 +1387,8 @@ window.__ModuleLoader__.load({
               try {
                 const result = await select(selection)
                 if (result?.ok !== true) throw result?.error ?? new Error('Model selection unavailable')
-                await waitForModel(directory, selection, session.signal)
+                await waitForModel(directory, selection, session.signal,
+                  current?.provider === selection.provider && current?.model === selection.model)
               } catch (error) {
                 if (!session.signal.aborted) reportModelFailure(error)
                 throw error
@@ -1664,23 +1679,23 @@ window.__ModuleLoader__.load({
       const setTeamEnabled = useSnapshot(teamRemote)
       const teamMode = useProjection('agentTeam')
       const modelSelection = useProjection('modelSelection')
-      const addressedChild = useSession(snapshot => snapshot.subagent !== null)
+      const addressedChild = useSession(snapshot => snapshot.subagent != null)
       const running = useSession(snapshot => snapshot.running === true)
       const listedChild = useSessions(snapshot => snapshot.byId[sessionId]?.origin === 'subagent')
       return h(ModelPicker, {
         ...props, load, state, catalog, setTeamEnabled, teamMode, modelSelection, running,
-        showTeam: !addressedChild && !listedChild,
+        showTeam: !props.child && !addressedChild && !listedChild,
       })
     }
 
     function RemoteSessionPicker({
-      sessionId, hostId, locked, connectionEpoch, available, useProjection, useSession, report,
+      sessionId, hostId, locked, connectionEpoch, available, useProjection, useSession, report, selectChild,
       guard, getBinding, selectionOperations, controlOperations, remoteDisplay, routable, ...props
     }) {
       const epoch = useSnapshot(connectionEpoch)
       useSnapshot(remoteDisplay)
       const { controlsRevision } = useSnapshot(routable)
-      const backend = useMemo(() => createSessionHost(sessionId, report), [epoch, report, sessionId])
+      const backend = useMemo(() => createSessionHost(sessionId, report, selectChild), [epoch, report, sessionId, selectChild])
       const projection = useProjection('modelSelection')
       const running = useSession(snapshot => snapshot.running === true)
       const removed = useSession(snapshot => snapshot.removed === true)
@@ -1712,7 +1727,7 @@ window.__ModuleLoader__.load({
       const boundSelection = (receipt?.binding === binding && receipt?.backend === backend
         && seenProjection.current === projection ? receipt?.selection : undefined)
         ?? projectedSelection(projection, hostId, undefined)
-      const current = boundSelection ?? projectedSelection(projection, hostId, catalog?.default)
+      const current = boundSelection ?? (selectChild === undefined ? projectedSelection(projection, hostId, catalog?.default) : null)
       const state = useMemo(() => hostDirectoryState(catalog, current, error), [catalog, current, error])
       const availability = useMemo(() => ({ ...hostAvailability(catalog), controlsRevision }), [catalog, controlsRevision])
       const provider = boundSelection?.provider
@@ -1833,7 +1848,7 @@ window.__ModuleLoader__.load({
     function ModelPicker({
       locked, available, directory = EMPTY_DIRECTORY, state, catalog, load, select, favorites = EMPTY_FAVORITES_STORE,
       favoriteState: controlledFavorites, toggleFavorite = favorites.toggle, reloadFavorites = favorites.refresh,
-      setTeamEnabled, teamMode, modelSelection, showTeam, running = false,
+      setTeamEnabled, teamMode, modelSelection, showTeam, child = false, running = false,
       controlOperations, guard, getBinding = NO_BINDING, remoteControls, remoteDisplay, rememberLabel, projectedEffort, waitForSelection,
       pendingTarget: selectionTarget, applySelection,
       modelControls, modelControlSelection, onSelectModelControl,
@@ -1842,6 +1857,7 @@ window.__ModuleLoader__.load({
       const storedFavorites = useSnapshot(favorites)
       const favoriteState = controlledFavorites ?? storedFavorites
       const { entries: favoriteList } = favoriteState
+      const teamDescriptionId = React.useId()
       const [teamPending, setTeamPending] = useState(false)
       const [disableRequest, setDisableRequest] = useState(null)
 
@@ -2001,7 +2017,7 @@ window.__ModuleLoader__.load({
       const draftSpeed = validControl(draftControls?.speed, speed => SPEEDS.has(speed)) ? draftControls.speed : undefined
       const draftWindow = validControl(draftControls?.contextWindow, validTokens) ? draftControls.contextWindow : undefined
       const values = {
-        reasoningEffort: batchEnabled ? confirmed.reasoningEffort : current?.reasoningEffort ?? null,
+        reasoningEffort: batchEnabled && !child ? confirmed.reasoningEffort : current?.reasoningEffort ?? null,
         speed: draftMode ? draftControlValue(draftSpeed, modelControlSelection?.speed) : confirmed?.speed?.value,
         contextWindow: draftMode ? draftControlValue(draftWindow, modelControlSelection?.contextWindow)
           : confirmed?.pendingWindow?.target ?? confirmed?.contextWindow?.value,
@@ -2065,7 +2081,7 @@ window.__ModuleLoader__.load({
 
       const cachedLabel = revokedDisplay ? undefined : remoteDisplay?.label
       const sameEffort = current === null || cachedLabel?.projectedEffort === projectedEffort
-      const liveBatch = remoteControls !== undefined && !revokedDisplay && confirmed?.batch === true
+      const liveBatch = !child && remoteControls !== undefined && !revokedDisplay && confirmed?.batch === true
         && entry.confirmedProjectionEffort === projectedEffort
       const displayReasoning = triggerRow === undefined ? cachedLabel?.reasoning : triggerRow.model.reasoning
       const displayEffort = liveBatch ? confirmed.reasoningEffort
@@ -2605,9 +2621,9 @@ window.__ModuleLoader__.load({
         speed: editedValues.speed,
         contextWindow: editedValues.contextWindow,
       }
-      const keepControls = nativeRemoteEffort && pendingTarget?.provider === provider && pendingTarget?.model === model
+      const keepControls = (nativeRemoteEffort || child) && pendingTarget?.provider === provider && pendingTarget?.model === model
       const controlRows = Object.entries(options).filter(([, choices]) => choices.length > 0).map(([field, choices]) => {
-        const useNativeEffort = field === 'effort' && (draftMode || nativeRemoteEffort)
+        const useNativeEffort = field === 'effort' && (draftMode || nativeRemoteEffort || child)
         const requiresBoundControls = !draftMode && !useNativeEffort
         const value = controlValues[field]
         const isListed = choices.some(choice => choice.value === value)
@@ -2617,14 +2633,19 @@ window.__ModuleLoader__.load({
           label: t(`${field}.row`),
           options: isListed ? choices : [{ value, label: effortLabel, selectable: false }, ...choices],
           value,
-          disabled: controlsLocked
+          disabled: (child && field === 'effort' ? locked || controlsBusy : controlsLocked)
             || (requiresBoundControls && (entry === null || loadingControls || remoteControlsLocked))
             || (field !== 'effort' && (draftMode ? onSelectModelControl === undefined : !canGuard)),
           edit: (value) => {
             if (useNativeEffort) {
               const selection = { provider, model, ...(value === null ? {} : { reasoningEffort: value }) }
               if (draftMode) applySelection(selection)
-              else applyRemoteSelection(selection)
+              else if (remoteControls !== undefined) applyRemoteSelection(selection)
+              else if (binding != null && getBinding() === binding) {
+                // The subagent service owns its route, even with Magpie batch controls.
+                saveDraft()
+                controlOperations.switchModel(binding, directory, selection, select, () => getBinding() === binding)
+              }
             } else if (draftMode) {
               onSelectModelControl?.(field, value)
             } else {
@@ -2678,13 +2699,19 @@ window.__ModuleLoader__.load({
           busy ? null : saveFeedback,
           busy && !keepControls ? null : controlRows,
           open && hasTeam
-            ? h('label', { className: 't3mp-team-row' },
-              t('team.label'),
-              h('input', {
-                className: 't3mp-team-switch', type: 'checkbox', role: 'switch',
-                checked: teamMode.enabled, disabled: teamLocked,
-                onChange: (event) => { void selectTeam(event.target.checked) },
-              }),
+            ? h('section', { className: 't3mp-team', 'aria-label': t('team.settings') },
+              h('label', { className: 't3mp-team-row' },
+                t('team.label'),
+                h('input', {
+                  className: 't3mp-team-switch', type: 'checkbox', role: 'switch',
+                  checked: teamMode.enabled, disabled: teamLocked, 'aria-describedby': teamDescriptionId,
+                  onChange: (event) => { void selectTeam(event.target.checked) },
+                }),
+              ),
+              h('details', { className: 't3mp-team-details' },
+                h('summary', {}, t('team.settings')),
+                h('p', { id: teamDescriptionId }, t('team.description')),
+              ),
             )
             : null,
         ),
@@ -2966,6 +2993,10 @@ window.__ModuleLoader__.load({
 }
 .t3mp-control-row[aria-disabled="true"] { opacity: 0.55; }
 .t3mp-star[aria-disabled="true"], .t3mp-control-row[aria-disabled="true"] * { cursor: default; }
+.t3mp-team { flex: none; min-width: 0; }
+.t3mp-team-details { padding: 0 12px 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.t3mp-team-details summary { cursor: pointer; }
+.t3mp-team-details p { margin: 6px 0 0; line-height: 1.45; overflow-wrap: anywhere; }
 .t3mp-team-row {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   flex: 0 0 auto; padding: 8px 12px; border-top: 1px solid var(--dsw-alias-border-l1);
@@ -3167,11 +3198,11 @@ window.__ModuleLoader__.load({
 
     /**
      * Required client services: the seat registry, locale, the model faces, and
-     * the remote namespaces. `remote.session` is listed because
-     * `modelDirectories.directoryFor` runs behind the caller-context tracker,
-     * and because this plugin reads the catalog for provider availability.
+     * the same remote namespaces as the shared model directory. Its methods
+     * run behind the caller-context tracker. This plugin also reads the models
+     * catalog directly and sends virtual child choices through subagents.
      */
-    const inject = ['slots', 'locale', 'sessions', 'modelDirectories', 'remote', 'remote.session']
+    const inject = ['slots', 'locale', 'sessions', 'modelDirectories', 'remote', 'remote.session', 'remote.models', 'remote.subagents']
 
     /**
      * Client plugin body: register the plugin's dictionaries and shadow the
@@ -3304,6 +3335,9 @@ window.__ModuleLoader__.load({
         refresh()
       })
       ctx.remote.$on('llm/adapters-updated', refresh)
+      ctx.remote.$on('llm/models-updated', refresh)
+      ctx.remote.$on('credentials/record-updated', refresh)
+      ctx.remote.$on('credentials/reference-updated', refresh)
       ctx.remote.$on('settings/document-updated', (namespace) => {
         if (namespace !== FAVORITES_NAMESPACE) refresh()
       })
@@ -3338,17 +3372,38 @@ window.__ModuleLoader__.load({
         locale: NS,
         inject: (sessionId) => {
           const remote = REMOTE_PROVIDER.exec(sessionId)
-          const available = ctx.sessions.subagentAddress(sessionId) === undefined
+          const address = ctx.sessions.subagentAddress(sessionId)
+          const child = address !== undefined
+          const available = !child || address.mode === 'continuable'
           if (sessionId.startsWith('zr~')) {
             return {
+              // Zen resolves both virtual IDs on the same Host. Only its ordinary
+              // Session route accepts a bare provider and selectSessionModel.
+              child,
+              selectChild: child && available && remote !== null ? async (selection, signal) => {
+                signal.throwIfAborted()
+                if (ctx.sessions.subagentAddress(sessionId)?.mode !== 'continuable') throw new Error('Subagent is unavailable')
+                const provider = remote[0] + selection.provider
+                const response = await ctx.remote.subagents.selectModelByUser({
+                  childSessionId: sessionId, ...selection, provider,
+                }, AbortSignal.any([signal, AbortSignal.timeout(30_000)]))
+                if (!response.ok) throw response.error
+                const selected = response.value?.selected
+                if (selected?.provider !== provider || selected.reasoningEffort !== selection.reasoningEffort) {
+                  throw new Error('Invalid subagent model selection response')
+                }
+                return { selected: { ...selected, provider: selection.provider } }
+              } : undefined,
               hostId: remote?.[1] ?? '', connectionEpoch, report: notices.report, registerPickerOpener,
               controlOperations, remoteDisplay, routable, selectionOperations, guard, getBinding: () => getBinding(sessionId),
               available: available && remote !== null && sessionId.length > remote[0].length,
             }
           }
+          // Share the per-Session projection and the /model command's dispatch.
+          // The fork uses selectSessionModel on roots and selectModelByUser on children.
           const directory = ctx.modelDirectories.directoryFor(sessionId)
           return {
-            available,
+            available, child,
             directory: directory.store,
             load: () => {
               if (available) directory.load().catch(() => { /* surfaced on the store */ })

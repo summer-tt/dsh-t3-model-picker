@@ -98,7 +98,7 @@ const GROUPS = [
 const CURRENT = { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'medium' }
 
 /** Boot a page, load the real client half, and hand back what a check needs. */
-async function boot({ platform, handleHostRequest, handleControlsRequest, connection = false, clientSource }) {
+async function boot({ platform, handleHostRequest, handleControlsRequest, connection = false, clientSource, addresses = new Map(), selectChild, directoryFor }) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'http://localhost/',
     pretendToBeVisual: true,
@@ -129,6 +129,7 @@ async function boot({ platform, handleHostRequest, handleControlsRequest, connec
 
   let dictionary = null
   const disposers = []
+  let catalogReads = 0
   const catalog = { ok: true, value: { routableProviders: ['deepseek', 'openai'] } }
   let seat = null
   let draftPicker
@@ -189,7 +190,8 @@ async function boot({ platform, handleHostRequest, handleControlsRequest, connec
     },
     remote: {
       $on(name, listener) { listen(name, listener) },
-      session: { modelCatalog: () => Promise.resolve(catalog) },
+      models: { catalog: () => { catalogReads++; return Promise.resolve(catalog) } },
+      subagents: { selectModelByUser: selectChild },
       agentTeams: {
         async setEnabled(sessionId, enabled) {
           teamCalls.push({ sessionId, enabled })
@@ -214,6 +216,7 @@ async function boot({ platform, handleHostRequest, handleControlsRequest, connec
       },
       directoryFor: (sessionId) => {
         directoryCalls.push(sessionId)
+        if (directoryFor) return directoryFor(sessionId)
         const store = createStore(
           { status: 'ready', groups: GROUPS, current: CURRENT, failures: [], error: null },
           { load: () => Promise.resolve(), select: () => Promise.resolve({ ok: true }) },
@@ -222,7 +225,7 @@ async function boot({ platform, handleHostRequest, handleControlsRequest, connec
       },
     },
     sessions: {
-      subagentAddress: () => undefined,
+      subagentAddress: id => addresses.get(id),
       binding(sessionId) {
         return bindingFor(sessionId)
       },
@@ -257,7 +260,7 @@ async function boot({ platform, handleHostRequest, handleControlsRequest, connec
       }, h('button', { onClick: onClose }, closeLabel), children, footer), window.document.body)
       : null,
   }
-  definition.factory(name => name === '@deepseek-ai/dsh-client-ui-primitives' ? primitives : require(name)).apply(ctx)
+  definition.factory(name => name === '@deepseek-ai/dsh-client-ui-primitives/client' ? primitives : require(name)).apply(ctx)
 
   const t = (key, params) => String(dictionary[key] ?? key).replace(
     /\{(\w+)\}/gu,
@@ -304,7 +307,7 @@ async function boot({ platform, handleHostRequest, handleControlsRequest, connec
 
   return {
     window, React, act, render, press, click, t, team, teamCalls, apiCalls, openers, directoryCalls, hostRequests, sends,
-    handlers, emit, connectionGeneration,
+    handlers, emit, connectionGeneration, catalogReads: () => catalogReads,
     // Hand the Session a fresh binding object, as a re-bound composer does.
     rebind: async (sessionId) => {
       bindings.delete(sessionId)
@@ -610,9 +613,112 @@ async function main() {
   await pc.unmount()
   pc.dispose()
 
+  await checkSessionRouting()
   await checkHostScopedPickers()
   await checkRemoteControlsDisplayCache()
   await checkRemoteTriggerPresentation()
+}
+
+async function checkSessionRouting() {
+  const remoteId = 'zr~1234abcd~child'
+  const addresses = new Map(['child', 'one-shot', 'unknown', remoteId].map(id => [id, {
+    mode: id.endsWith('child') ? 'continuable' : id, childSessionId: id, parentSessionId: 'root',
+  }]))
+  const defaultModel = { ...CURRENT }
+  const directories = new Map()
+  const localCalls = []
+  const childCalls = []
+  const controlWrites = []
+  let forgedReceipt = false
+  const directoryFor = id => {
+    if (!directories.has(id)) {
+      const store = createStore({ status: 'ready', groups: GROUPS, current: defaultModel, failures: [], error: null })
+      directories.set(id, { store, load: async () => {}, async select(selection) {
+        localCalls.push({ id, selection })
+        store.setSnapshot({ ...store.getSnapshot(), current: selection })
+        return { ok: true }
+      } })
+    }
+    return directories.get(id)
+  }
+  const app = await boot({
+    platform: 'Win32', addresses, directoryFor,
+    selectChild: async (request, signal) => {
+      childCalls.push({ request, signal })
+      if (forgedReceipt) return { ok: true, value: { selected: { ...request, provider: 'zr~8765dcba~deepseek' } } }
+      return { ok: true, value: { selected: request } }
+    },
+    handleControlsRequest(url, request) {
+      if (request.method === 'POST') controlWrites.push(JSON.parse(request.body))
+      return Response.json({ ok: true, value: {
+        batch: true, revision: '1', reasoningEffort: 'medium', efforts: ['low', 'medium', 'high'],
+        speed: { options: ['standard', 'fast'], value: 'fast' },
+      } })
+    },
+    handleHostRequest: request => Response.json({ ok: true, value: request.operation === 'modelCatalog'
+      ? { groups: [GROUPS[0]], failures: [], default: CURRENT, routableProviders: ['deepseek'] }
+      : { favorites: [] } }),
+  })
+  const query = selector => app.window.document.querySelector(selector)
+  const row = name => [...app.window.document.querySelectorAll('.t3mp-row')].find(node =>
+    node.querySelector('.t3mp-row-name')?.textContent === name)
+  const open = async (sessionId, props = {}) => {
+    await app.render(1, { sessionId, composerId: 'composer', ...props })
+    await app.act(async () => {
+      check(`the ${sessionId} picker opens through its /model registration`, app.openers.get(`${sessionId}:composer`)?.())
+    })
+  }
+  try {
+    const other = directoryFor('B')
+    await open('A')
+    const reads = app.catalogReads()
+    check('the new models catalog supplies local availability', reads > 0)
+    await app.emit('llm/models-updated')
+    check('model refresh invalidates availability', app.catalogReads() > reads)
+    await app.click(query('.t3mp-team-details summary'))
+    check('the team settings explain the cost without toggling the team', query('.t3mp-team-details').open
+      && query('.t3mp-team-details p').textContent.includes('token') && app.teamCalls.length === 0)
+    await app.click(row('DeepSeek Chat'))
+    check('switching A leaves B and the global default alone', localCalls.length === 1 && localCalls[0].id === 'A'
+      && directoryFor('A').store.getSnapshot().current.model === 'deepseek-chat'
+      && other.store.getSnapshot().current.model === CURRENT.model && defaultModel.model === CURRENT.model)
+    await open('child')
+    check('continuable children can select but cannot edit root team settings', !query('.t3mp-team'))
+    const effort = () => query('[data-t3mp-control="effort"]')
+    await changeSlider(app, effort(), 0)
+    check('local child effort uses the child directory even on a batch-capable provider',
+      localCalls.at(-1)?.id === 'child' && localCalls.at(-1).selection.reasoningEffort === 'low'
+      && query('.t3mp-trigger-effort').textContent === 'Low' && controlWrites.length === 0)
+    await app.click(row('DeepSeek Chat'))
+    check('the local child selects on its own directory', localCalls.at(-1)?.id === 'child')
+    for (const id of ['one-shot', 'unknown']) {
+      await app.render(1, { sessionId: id, composerId: 'composer' })
+      check(`${id} children have no trigger or opener`, app.triggers().length === 0 && !app.openers.has(`${id}:composer`))
+    }
+    const projection = { next: { ...CURRENT, provider: 'zr~1234abcd~deepseek' } }
+    await open(remoteId, { useProjection: () => projection })
+    await changeSlider(app, effort(), 0)
+    check('remote child effort uses selectModelByUser with no Magpie selection write',
+      childCalls[0]?.request.reasoningEffort === 'low' && controlWrites.length === 0
+      && query('.t3mp-trigger-effort').textContent === 'Low')
+    forgedReceipt = true
+    await app.click(row('DeepSeek Chat'))
+    check('a receipt from another Host cannot change a child selection',
+      query('.t3mp-trigger-label').textContent === 'DeepSeek Reasoner')
+    forgedReceipt = false
+    await app.click(row('DeepSeek Chat'))
+    const rpc = childCalls.at(-1)
+    check('remote children route their virtual id and virtual provider through the subagent RPC',
+      childCalls.length === 3 && query('.t3mp-trigger-label').textContent === 'DeepSeek Chat'
+      && rpc?.request.childSessionId === remoteId && rpc.request.provider === 'zr~1234abcd~deepseek'
+      && rpc.request.model === 'deepseek-chat' && rpc.signal instanceof AbortSignal
+      && !app.hostRequests.some(request => request.operation.startsWith('select')))
+    check('local and remote child switches do not affect other Sessions', localCalls.length === 3
+      && other.store.getSnapshot().current === defaultModel && defaultModel.model === CURRENT.model)
+  } finally {
+    await app.unmount()
+    app.dispose()
+  }
 }
 
 async function checkHostScopedPickers() {

@@ -114,7 +114,8 @@ async function mount(config, zenRemote) {
   // HostConnectionService over a webServer-less root: no /api carrier is
   // mounted, so the shared Fetch handler is driven directly, as DSH's own
   // tests do. BrowserAuth is only consulted by admit(), not by fetch().
-  const connection = new HostConnectionService(root, [], { isAuthenticated: () => false, authenticateApi: () => undefined })
+  new connectionModule.ConnectionAuthentication(root)
+  const connection = new HostConnectionService(root, [])
   const scope = root.extend()
   plugin.apply(scope)
   const shared = connection.createSharedFetchHandler('/api')
@@ -315,11 +316,11 @@ const post = (payload) => new Request(`http://127.0.0.1${setPath}`, {
   // secret for the browser-session grant. No real credential is read.
   const records = new Map()
   root.provide('credentials', {
+    async readRecord(key) { return records.get(key) },
     async modifyRecord(key, change) {
       const next = await change(records.get(key))
-      if (next === undefined) records.delete(key)
-      else records.set(key, next)
-      return next
+      if (next !== undefined) records.set(key, next)
+      return records.get(key)
     },
   })
   const warnings = []
@@ -337,11 +338,12 @@ const post = (payload) => new Request(`http://127.0.0.1${setPath}`, {
   let read = 0
   const originalRegister = server.register.bind(server)
   server.register = route => originalRegister(route.kind === 'prefix' && route.path === '/api'
-    ? { ...route, handler: (req, res) => { req.on('data', chunk => { read += chunk.length }); return route.handler(req, res) } }
+    ? { ...route, handler: (req, res, peer) => { req.on('data', chunk => { read += chunk.length }); return route.handler(req, res, peer) } }
     : route)
 
   // The shipped /api carrier: trust fence, cookie auth, bridge(), shared handler.
   await mountPlugin(connectionModule, { trustedHosts: [] })
+  await mountPlugin(require('@deepseek-ai/dsh-host-authentication-token'), {})
   assert.equal(typeof root.connection?.fetch?.register, 'function', 'the real Connection service is provided')
   // As the Loader does with the plugin's exported inject: apply the plugin
   // only once `connection` and `settings` are provided.
@@ -349,13 +351,13 @@ const post = (payload) => new Request(`http://127.0.0.1${setPath}`, {
   plugin.apply(scope)
   await new Promise(done => setImmediate(done))
   try {
-    // The owner cookie from the shipped token exchange. The browser form
-    // (`GET /?token=…` → 303) is served by the SPA fallback, which this
-    // minimal composition does not mount; `GET /connect?token=…` is the
-    // Connection's own route and mints the cookie for an OWNER Peer
-    // (rpc-host.ts publishPeer: principal { kind: 'owner' }).
-    const launchUrl = root.connection.authenticatedUrl(`http://127.0.0.1:${port}/`)
-    const token = new URL(launchUrl).searchParams.get('token')
+    // RC2 publishes launch URLs from the separate token authentication provider.
+    const entries = []
+    root.emit('webserver/entry-url', `http://127.0.0.1:${port}/`, entries)
+    const launch = entries.find(entry => entry.open)
+    assert.ok(launch, 'the shipped token provider published a launch URL')
+    const token = new URL(launch.url).searchParams.get('token')
+    assert.ok(token)
     const exchange = await new Promise((resolve, reject) => {
       const req = httpRequest({ host: '127.0.0.1', port, path: `/connect?token=${encodeURIComponent(token)}`, method: 'GET', agent: false }, res => {
         res.resume()

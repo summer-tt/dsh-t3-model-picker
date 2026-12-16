@@ -59,7 +59,7 @@ function openClient(legacy, { storage = new Map(), preserveLegacy = false } = {}
     on(event, listener) { handlers.set(event, listener) },
     remote: {
       settings,
-      session: { async modelCatalog() { return ok({ routableProviders: [] }) } },
+      models: { async catalog() { return ok({ routableProviders: [] }) } },
       $on(event, listener) {
         if (event === 'settings/document-updated') {
           watchers.add(listener)

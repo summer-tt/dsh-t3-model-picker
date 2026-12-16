@@ -1,6 +1,6 @@
 /**
  * Browser regression for client.js with a stub of the Host connection and slots.
- * Run with React 18, React DOM 18 and Playwright installed and Chromium available.
+ * Run with React 19, React DOM 19 and Playwright installed and Chromium available.
  * Set T3_TEST_CHROMIUM to exercise a specific Chromium executable.
  */
 import assert from 'node:assert/strict'
@@ -148,10 +148,15 @@ try {
     await route.fulfill({ json: { ok: true, value: readControls(address) } })
   })
   await page.goto(`${mount}session`)
-  for (const [pkg, umd] of [['react', 'react'], ['react-dom', 'react-dom']]) {
-    const dir = dirname(require.resolve(`${pkg}/package.json`))
-    await page.addScriptTag({ path: join(dir, 'umd', `${umd}.development.js`) })
-  }
+  // React 19 no longer ships UMD. Bundle only the fixture's shared React runtime.
+  const runtime = await require('esbuild').build({
+    stdin: {
+      contents: `window.React = require('react'); window.ReactDOM = { ...require('react-dom'), ...require('react-dom/client') }`,
+      resolveDir: dirname(fileURLToPath(import.meta.url)),
+    },
+    bundle: true, write: false, platform: 'browser', define: { 'process.env.NODE_ENV': '"development"' },
+  })
+  await page.addScriptTag({ content: runtime.outputFiles[0].text })
   await page.evaluate(({ provider, model, otherModel, remoteSession }) => {
     let definition
     let seat
@@ -243,7 +248,7 @@ try {
     }
     window.__ModuleLoader__ = { load: entry => { definition = entry } }
     window.startPicker = () => definition.factory(pkg => ({
-      react: React, 'react-dom': ReactDOM, '@deepseek-ai/dsh-client-ui-primitives': {},
+      react: React, 'react-dom': ReactDOM, '@deepseek-ai/dsh-client-ui-primitives/client': {},
     })[pkg]).apply({
       locale: { register: (_, values) => {
         dictionary = values.en
@@ -258,7 +263,7 @@ try {
       },
       remote: {
         $on: (name, handler) => handlers.set(name, handler),
-        session: { modelCatalog: async () => ({ ok: true, value: { routableProviders: [provider] } }) },
+        models: { catalog: async () => ({ ok: true, value: { routableProviders: [provider] } }) },
       },
       sessions: { subagentAddress: () => undefined, binding },
       modelDirectories: { directoryFor: sessionId => {
@@ -346,6 +351,13 @@ try {
   assert.equal(await trigger.locator('[data-t3mp-window]').textContent(), '500K')
   assert.equal(await trigger.locator('[data-t3mp-speed]').getAttribute('data-t3mp-speed'), 'fast')
   assert.ok(await team.isVisible())
+  const details = panel.locator('.t3mp-team-details')
+  await details.locator('summary').click()
+  await details.locator('p').scrollIntoViewIfNeeded()
+  const copy = await details.locator('p').boundingBox()
+  assert.ok(copy.y >= 0 && copy.y + copy.height <= 244 && copy.x >= 0 && copy.x + copy.width <= 320)
+  assert.ok(!await team.isChecked())
+  await details.locator('summary').click()
   const bounds = await panel.boundingBox()
   assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 320 && bounds.y + bounds.height <= 244)
   assert.ok((await panel.locator('.t3mp-list').boundingBox()).height >= 56)
