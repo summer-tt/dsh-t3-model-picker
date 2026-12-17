@@ -56,7 +56,9 @@ model directory. T3 Code is
 
 ## Install
 
-For session controls, install the matching T3 and Magpie Connect forks from Git in the Web or Desktop profile. In `1.1.0+3.2`, `1.1.0` identifies the upstream base and `+3.2` identifies the fork revision. Pin the full release tag and verify the resolved commit in the lockfile. `pnpm pack` can strip the revision from the package version.
+Install T3 `1.1.0+4.0` from Git in the Web or Desktop profile. For Magpie models, pair it with Magpie Connect `0.9.4+2.0` on the session Host to edit reasoning effort during a run. Native providers can use this feature without Magpie Connect.
+
+In `1.1.0+4.0`, `1.1.0` identifies the upstream base and `+4.0` identifies the fork revision. Pin the full release tag and verify the resolved commit in the lockfile. `pnpm pack` can strip the revision from the package version.
 
 The earlier logo-only release can be installed with:
 
@@ -87,14 +89,24 @@ ordinary sessions and `subagents.selectModelByUser` for continuable children.
 Choosing a model leaves other sessions and the global default unchanged.
 Zen Remote keeps its Host-specific catalog and favorites. A remote child uses
 the subagent RPC with its own virtual session ID and a provider on the same Host.
-On continuable children, effort changes also use the subagent RPC. Magpie
-still handles speed and context window changes for supported models.
+On continuable children, effort changes also use the subagent RPC. It can
+restore an idle child for a selection when the Host reports that the session
+is inactive. During a run, a Magpie batch must explicitly allow edits even
+when the subagent RPC saves the effort. Magpie still handles speed and context
+window changes for supported models.
 
 Local native effort changes save when the picker closes. Zen Remote sends
 native effort changes through the session Host as soon as you choose a level.
 Magpie batches use the Host revision and require `runningEdits: true` during a
 run. A failed or denied controls lookup during a run leaves the settings
-read-only. A provider with no available reasoning levels has no effort slider
+read-only. Closing during a permission refresh keeps a local native effort
+edit unsaved, even if the run has just ended. Reopen the picker to restore
+the change after confirmation or discard it before sending.
+
+When another client changes the current model's effort, the local composer
+refreshes its button even while the picker is closed. An open Magpie draft
+keeps its original revision so a conflicting change cannot silently overwrite
+the other client's edit. Models with no available reasoning levels have no effort slider
 or **Model default** button.
 
 | File | Role |

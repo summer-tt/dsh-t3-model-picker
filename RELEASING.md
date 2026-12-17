@@ -4,7 +4,7 @@
 
 Run `npm run check` with the dependencies described in [README — Development](README.md#development).
 The Host and Client entry points ship directly from Git. Tag the release commit
-with the full fork version, such as `1.1.0+3.2`, without a `v` prefix. Keep
+with the full fork version, such as `1.1.0+4.0`, without a `v` prefix. Keep
 published tags immutable.
 
 The upstream [Release workflow](.github/workflows/release.yml) runs on pushes
