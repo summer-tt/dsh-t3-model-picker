@@ -632,6 +632,8 @@ async function checkSessionRouting() {
   const controlWrites = []
   let forgedReceipt = false
   let controlsError
+  let native = false
+  let runningEdits = true
   const directoryFor = id => {
     if (!directories.has(id)) {
       const store = createStore({ status: 'ready', groups: GROUPS, current: defaultModel, failures: [], error: null })
@@ -653,8 +655,9 @@ async function checkSessionRouting() {
     handleControlsRequest(url, request) {
       if (request.method === 'POST') controlWrites.push(JSON.parse(request.body))
       if (controlsError) return Response.json({ ok: false, error: controlsError.error }, { status: controlsError.status })
+      if (native) return Response.json({ ok: true, value: {} })
       return Response.json({ ok: true, value: {
-        batch: true, revision: '1', reasoningEffort: 'medium', efforts: ['low', 'medium', 'high'],
+        batch: true, runningEdits, revision: '1', reasoningEffort: 'medium', efforts: ['low', 'medium', 'high'],
         speed: { options: ['standard', 'fast'], value: 'fast' },
       } })
     },
@@ -751,6 +754,29 @@ async function checkSessionRouting() {
     check('a remote idle inactive child uses the subagent RPC', childCalls.length === 4
       && childCalls.at(-1).request.childSessionId === remoteId && childCalls.at(-1).request.reasoningEffort === 'high'
       && !controlWrites.length)
+
+    controlsError = undefined
+    for (const [id, props] of [[coldId, runningChild], [remoteId, { ...runningChild, useProjection: () => projection }]]) {
+      native = false
+      runningEdits = undefined
+      await open(id, props)
+      const before = localCalls.length + childCalls.length
+      for (const permission of [undefined, false, true, false]) {
+        runningEdits = permission
+        await app.emit('llm/models-updated')
+        if (permission) {
+          check(`${id} explicit batch permission enables the child RPC without a prompt guard`, effort() && effort().getAttribute('aria-disabled') !== 'true')
+        } else {
+          await changeSlider(app, effort(), id === coldId ? 2 : 0)
+          check(`${id} batch with runningEdits=${permission} blocks the child RPC`, effort()?.getAttribute('aria-disabled') === 'true'
+            && localCalls.length + childCalls.length === before && !controlWrites.length)
+        }
+      }
+      native = true
+      await app.emit('llm/models-updated')
+      await changeSlider(app, effort(), id === coldId ? 2 : 0)
+      check(`${id} native route still permits child selection`, localCalls.length + childCalls.length === before + 1 && !controlWrites.length)
+    }
   } finally {
     await app.unmount()
     app.dispose()

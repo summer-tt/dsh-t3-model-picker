@@ -2112,14 +2112,15 @@ window.__ModuleLoader__.load({
       // models. Only a positive Host capability unlocks their controls.
       const nativeRoute = provider !== 'magpie' && provider !== 'dsh-magpie-connect'
         && nativeControls(confirmed) && nativeControls(menuControls)
-      const runningBatch = menuBatch && confirmed?.runningEdits === true && menuControls.runningEdits === true
-      const runningNativeDraft = (running || draft?.running === true) && !menuBatch
+      const runningBatch = menuControls?.batch === true && confirmed?.runningEdits === true && menuControls.runningEdits === true
+      const runningNativeDraft = (running || draft?.running === true) && menuControls?.batch !== true
       // Only the child selection RPC can restore a nonresident continuable
       // child. Neither a missing session nor a later refusal grants this path.
       const restoreChild = child && !running && entry?.inactive === SESSION_INACTIVE
         && entry.reading === undefined && (entry.loadError === undefined || entry.loadError === SESSION_INACTIVE)
+      const requireFreshRead = (runningNativeDraft && nativeRoute) || (running && child)
       const loadingControls = entry !== null && !restoreChild && entry.loadError === undefined
-        && (confirmed === undefined || (runningNativeDraft && nativeRoute && entry.reading !== undefined))
+        && (confirmed === undefined || (requireFreshRead && entry.reading !== undefined))
       // Preserve the idle local fallback on a transient first lookup failure.
       // Cached controls, authorization failures and running sessions never use it.
       const legacyIdle = !running && localAddress !== null && confirmed === undefined
@@ -2137,9 +2138,9 @@ window.__ModuleLoader__.load({
         if (entry?.loadError !== undefined && !legacyIdle) return 'status.controlsUnavailable'
         if (loadingControls) return 'status.controlsLoading'
         if (entry === null) return 'status.controlsUnavailable'
-        // Continuable children have their own RPC and can appear in views
-        // without a composer prompt to guard.
-        if (field === 'effort' && child) return
+        // Children may have no composer prompt to guard. Their own selection
+        // RPC still needs a native route or the Host's in-run permission.
+        if (field === 'effort' && child) return running && !nativeRoute && !runningBatch ? 'status.controlsIdleOnly' : undefined
         if (!canGuard) return 'status.controlsUnavailable'
         if (running && !runningBatch) {
           if (field !== 'effort' || !nativeRoute) return 'status.controlsIdleOnly'
