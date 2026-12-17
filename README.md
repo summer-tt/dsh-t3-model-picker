@@ -41,12 +41,13 @@ model directory. T3 Code is
   marked on their rows, on the rail tile's tooltip, and on the trigger.
 - **Reasoning effort.** The composer button shows the current effort beside the
   model name when the model advertises effort levels. A discrete slider in the picker footer selects the effort supported by the current model. In compact layout the button retains the effort and its tooltip shows both the model and effort.
-- **Session speed and context window.** A compatible Magpie Connect host adds segmented buttons for configured base models. Speed requests Standard, Fast or Ultrafast. The context window sets the local token budget. Each control and its composer-button indicator appears when its corresponding host control is enabled. An outline bolt means Fast, a solid bolt means Ultrafast, and Standard has no bolt. Select a base model such as `codex/gpt-6.2-sol` to use them. Existing group routes keep their own model IDs.
+- **Session speed and context window.** The session's Magpie Connect host sets the options and defaults for each provider and model in `sessionControlRoutes`. It can offer either control independently. Speed requests Standard, Fast or Ultrafast. The context window sets the local token budget. A fixed value still appears on the composer button or in its tooltip. Segmented buttons appear when at least two options are available. An outline bolt means Fast, a solid bolt means Ultrafast, and Standard has no bolt.
 - **Restoring local sessions.** If the agent is still starting, the picker retries twice. It also checks for missing settings when the session opens, the agent becomes available, or a run starts. If a refresh fails, the button keeps the last confirmed speed and context window for that session and model. A warning on the button means the settings could not be loaded. Open the picker and select **Retry** to check again.
 - **Choosing a value.** Click or tap a label, a segmented button, or the reasoning track. The track selects the nearest level. Drag across any control to preview a choice and release to select it. Use the arrow keys to step through the options on a focused control. When available, **Model default** resets reasoning effort.
-- **Save on close.** Select the checked model again, click outside, or toggle the picker to close it and save the edited controls together on a compatible Host. Escape closes the picker and discards the current control edits. The composer waits for confirmation before sending. A failed save restores the last confirmed settings, keeps the message draft, and uses the native DSH notification.
+- **Save on close.** Select the checked model again, click outside, or toggle the picker to close it and save the edited controls together on a compatible Host. Escape closes the picker and discards the current control edits. The composer waits for confirmation before sending. If the Host withdraws editing permission or a save fails, DSH keeps the message draft and shows a notification. Reopen the picker to restore available changes or discard them before sending.
 - **Immediate model switch.** Picking another model keeps the picker open and immediately updates the composer's model button. The picker saves edits for the previous model before switching and loads the new model's controls after confirmation. The composer waits for the switch before sending. A failed or timed-out switch restores the previous model, keeps the message draft, and uses the native DSH notification.
-- **Edits during a run.** When the Magpie Connect host advertises running edits for the selected model, you can adjust speed, reasoning effort, and the context window while the session runs. The composer shows the effective window while the context buttons keep your choice. If the host cannot apply a smaller window, DSH shows a notification with the retained window and keeps the other saved edits. Older hosts keep the controls read-only during a run.
+- **Edits during a run.** You can change reasoning effort for a native provider in a local or Zen Remote session. For Magpie models the host confirms which controls can change during a run. A model with reasoning levels can offer effort alone, even with no speed or context window configuration. Changes apply on the next model step. The current request and its retries keep their original settings. If editing is unavailable, the menu explains why.
+- **Reducing the window.** The composer shows the effective window while the context buttons keep your choice. If the host cannot apply a smaller window, DSH shows a notification with the retained window and keeps the other saved edits.
 - **Agent teamwork.** The picker footer shows a root session's saved Team
   setting when the host exposes Agent Teams. Expand **Team settings** to read
   how the shared task board affects token usage. The switch is available
@@ -88,6 +89,13 @@ Zen Remote keeps its Host-specific catalog and favorites. A remote child uses
 the subagent RPC with its own virtual session ID and a provider on the same Host.
 On continuable children, effort changes also use the subagent RPC. Magpie
 still handles speed and context window changes for supported models.
+
+Local native effort changes save when the picker closes. Zen Remote sends
+native effort changes through the session Host as soon as you choose a level.
+Magpie batches use the Host revision and require `runningEdits: true` during a
+run. A failed or denied controls lookup during a run leaves the settings
+read-only. A provider with no available reasoning levels has no effort slider
+or **Model default** button.
 
 | File | Role |
 |---|---|
@@ -197,9 +205,11 @@ Set `T3_TEST_MAGPIE_DIR` to a built Magpie Connect fork with its dependencies
 installed to include the cross-plugin browser test in either command. Chromium
 runs this picker against the Host routes registered by Magpie's `lib/index.js`.
 A temporary data directory and a loopback model catalog keep the test independent
-of user settings and gateways. The test checks a batch save, reloads Magpie from
-disk, and verifies that a concurrent edit blocks a stale submission. The DSH
-agent and browser connection use test doubles.
+of user settings and gateways. The test supplies explicit speed and window
+options, checks a batch save across a reload, and verifies that a concurrent
+edit blocks a stale submission. It then removes the configuration and changes
+reasoning effort during a run. The DSH agent and browser connection use test
+doubles.
 
 Two scripts check the favorites Host route in `index.js` without a browser:
 

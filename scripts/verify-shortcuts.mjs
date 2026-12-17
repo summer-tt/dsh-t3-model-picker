@@ -614,6 +614,7 @@ async function main() {
   pc.dispose()
 
   await checkSessionRouting()
+  await checkRunningEfforts()
   await checkHostScopedPickers()
   await checkRemoteControlsDisplayCache()
   await checkRemoteTriggerPresentation()
@@ -682,7 +683,8 @@ async function checkSessionRouting() {
     check('switching A leaves B and the global default alone', localCalls.length === 1 && localCalls[0].id === 'A'
       && directoryFor('A').store.getSnapshot().current.model === 'deepseek-chat'
       && other.store.getSnapshot().current.model === CURRENT.model && defaultModel.model === CURRENT.model)
-    await open('child')
+    const runningChild = { useSession: selector => selector({ running: true }), guard: { register: () => undefined } }
+    await open('child', runningChild)
     check('continuable children can select but cannot edit root team settings', !query('.t3mp-team'))
     const effort = () => query('[data-t3mp-control="effort"]')
     await changeSlider(app, effort(), 0)
@@ -696,7 +698,7 @@ async function checkSessionRouting() {
       check(`${id} children have no trigger or opener`, app.triggers().length === 0 && !app.openers.has(`${id}:composer`))
     }
     const projection = { next: { ...CURRENT, provider: 'zr~1234abcd~deepseek' } }
-    await open(remoteId, { useProjection: () => projection })
+    await open(remoteId, { ...runningChild, useProjection: () => projection })
     await changeSlider(app, effort(), 0)
     check('remote child effort uses selectModelByUser with no Magpie selection write',
       childCalls[0]?.request.reasoningEffort === 'low' && controlWrites.length === 0
@@ -715,6 +717,153 @@ async function checkSessionRouting() {
       && !app.hostRequests.some(request => request.operation.startsWith('select')))
     check('local and remote child switches do not affect other Sessions', localCalls.length === 3
       && other.store.getSnapshot().current === defaultModel && defaultModel.model === CURRENT.model)
+  } finally {
+    await app.unmount()
+    app.dispose()
+  }
+}
+
+async function checkRunningEfforts() {
+  console.log('\nRunning session reasoning controls:')
+  const local = []
+  const writes = []
+  let reply = () => Response.json({ ok: true, value: {} })
+  const groups = [GROUPS[0]]
+  const remoteId = 'zr~1234abcd~native'
+  const projection = { next: { ...CURRENT, provider: 'zr~1234abcd~deepseek' } }
+  const running = { useSession: selector => selector({ running: true, openState: 'open' }) }
+  const remote = { ...running, sessionId: remoteId, useProjection: () => projection }
+  const directory = createStore({ status: 'ready', groups, current: CURRENT, failures: [], error: null })
+  const app = await boot({
+    platform: 'Win32', connection: true,
+    directoryFor: id => ({
+      store: directory, load: async () => {},
+      async select(selection) {
+        local.push({ id, selection })
+        directory.setSnapshot({ ...directory.getSnapshot(), current: selection })
+        return { ok: true }
+      },
+    }),
+    handleControlsRequest(url, request) {
+      if (request.method === 'POST') writes.push(JSON.parse(request.body))
+      return reply()
+    },
+    handleHostRequest(request) {
+      const value = request.operation === 'modelCatalog'
+        ? { groups, failures: [], default: CURRENT, routableProviders: ['deepseek'] }
+        : request.operation === 'getFavorites' ? { favorites: [] } : { selected: request }
+      return Response.json({ ok: true, value })
+    },
+  })
+  const query = selector => app.window.document.querySelector(selector)
+  const effort = () => query('[data-t3mp-control="effort"]')
+  const disabled = () => effort()?.getAttribute('aria-disabled') === 'true'
+  const remoteCalls = () => app.hostRequests.filter(request => request.operation.startsWith('select'))
+  const open = async props => {
+    await app.render(1, props)
+    if (!app.panels()) await app.click(app.triggers()[0])
+  }
+  const close = () => app.click(app.triggers()[0])
+  const view = value => { reply = () => Response.json({ ok: true, value }) }
+  const batch = { batch: true, revision: '1', reasoningEffort: 'medium' }
+  try {
+    await app.connect(1)
+    await open(running)
+    await changeSlider(app, effort(), 0)
+    check('native local effort stays a draft until close', local.length === 0 && !disabled())
+    await close()
+    check('native local effort uses the current directory during a run', local.length === 1
+      && local[0].id === 'session-1' && local[0].selection.provider === 'deepseek'
+      && local[0].selection.reasoningEffort === 'low' && !writes.length)
+    reply = () => new Response('Missing endpoint', { status: 404 })
+    await open({ ...running, sessionId: 'no-extension' })
+    await changeSlider(app, effort(), 2)
+    await close()
+    check('a native-only host needs no Magpie controls endpoint', local.length === 2
+      && local[1].id === 'no-extension' && local[1].selection.reasoningEffort === 'high')
+    view({})
+    await open(remote)
+    await changeSlider(app, effort(), 0)
+    const [selected] = remoteCalls()
+    check('running Zen effort uses the original provider and remote session-local RPC', selected?.operation === 'selectSessionModel'
+      && selected.provider === 'deepseek' && selected.model === CURRENT.model && selected.reasoningEffort === 'low'
+      && selected.sessionId === remoteId && local.length === 2 && !writes.length)
+    for (const [status, code] of [[403, 'not-shared'], [503, 'remote-offline'], [404, 'session-not-shared']]) {
+      reply = () => Response.json({ ok: false, error: { code } }, { status })
+      await app.emit('llm/models-updated')
+      await changeSlider(app, effort(), 2)
+      check(`remote ${code} cannot fall back to a native write`, disabled() && remoteCalls().length === 1
+        && query('.t3mp-panel [role="alert"]') !== null)
+    }
+    await close()
+    view({})
+    await open(running)
+    await changeSlider(app, effort(), 0)
+    view(batch)
+    await app.emit('llm/models-updated')
+    check('a newly claimed batch route locks the old native draft', disabled())
+    await close()
+    view({ ...batch, runningEdits: true })
+    await open({ ...running, sessionId: 'revoked' })
+    await changeSlider(app, effort(), 0)
+    check('a running effort-only batch accepts a draft', !disabled() && effort()?.getAttribute('aria-valuetext') === 'Low')
+    check('an unsaved draft explains how to save or cancel', /Close to save/.test(query('.t3mp-status')?.textContent))
+    view({ ...batch, runningEdits: false })
+    await app.emit('llm/models-updated')
+    check('withdrawing runningEdits disables a previously open batch', disabled() && /idle/.test(query('.t3mp-warning[role="status"]')?.textContent))
+    let result
+    await app.act(async () => { result = await app.submit('revoked') })
+    check('revoked edits block a prompt instead of silently sending with the previous effort', !result.ok && !app.sends.length)
+    await open({ ...running, sessionId: 'revoked' })
+    const buttons = query('.t3mp-unsaved')?.querySelectorAll('button')
+    check('revoked draft can be discarded but cannot be reapplied', buttons?.length === 2 && buttons[0].disabled && !buttons[1].disabled)
+    await app.click(buttons[1])
+    await app.act(async () => { result = await app.submit('revoked') })
+    check('discarding allows a send with the confirmed effort', result.ok && app.sends.length === 1 && !writes.length)
+    for (const [id, read] of [
+      ['stale', () => Response.json({ ok: true, value: batch })],
+      ['legacy', () => Response.json({ ok: true, value: { efforts: ['low', 'medium', 'high'] } })],
+      ['denied', () => Response.json({ ok: false, error: 'Forbidden' }, { status: 403 })],
+      ['offline', () => Response.json({ ok: false, error: 'Unavailable' }, { status: 503 })],
+      ['inactive', () => Response.json({ ok: false, error: 'Session is not active' }, { status: 404 })],
+    ]) {
+      reply = read
+      await open({ ...running, sessionId: id })
+      await changeSlider(app, effort(), 0)
+      check(`local ${id} controls stay locked with an explanation`, disabled()
+        && !!query('.t3mp-warning[role="status"], .t3mp-status[role="status"], .t3mp-panel [role="alert"]'))
+      await close()
+    }
+    for (const efforts of [[], ['unsupported']]) {
+      view({ ...batch, runningEdits: true, efforts })
+      await open({ ...running, sessionId: `no-effort-${efforts.length}` })
+      check('no compatible effort hides both the slider and the reset action', !effort() && !query('.t3mp-model-default')
+        && !query('.t3mp-trigger-effort'))
+      await close()
+    }
+    view({})
+    for (const [id, models] of [['removed-model', []], ['removed-effort', [
+      { ...groups[0].models[0], reasoning: { efforts: [{ id: 'high', name: 'High' }] } },
+    ]]]) {
+      // Starting a run can leave both edit permissions and the binding intact.
+      // Closing the draft must nevertheless revalidate its original target.
+      await open({ sessionId: id })
+      await changeSlider(app, effort(), 0)
+      await app.render(1, { ...running, sessionId: id })
+      await app.act(() => directory.setSnapshot({ ...directory.getSnapshot(), groups: [{ ...groups[0], models }] }))
+      await close()
+      check(`native draft not applied after ${id}`, local.length === 2)
+      await app.act(() => directory.setSnapshot({ ...directory.getSnapshot(), groups }))
+      await open({ ...running, sessionId: id })
+      check(`draft can be restored after the ${id} returns`, query('.t3mp-unsaved button')?.disabled === false)
+      await close()
+    }
+    await open({ ...running, sessionId: 'disconnected' })
+    await changeSlider(app, effort(), 0)
+    await app.connect(undefined)
+    if (app.panels()) await close()
+    check('denials, inactive sessions, stale drafts and disconnection sent no selections or control updates',
+      local.length === 2 && remoteCalls().length === 1 && !writes.length)
   } finally {
     await app.unmount()
     app.dispose()
@@ -918,6 +1067,11 @@ async function checkHostScopedPickers() {
     await setSlider('effort', 0)
     check('draft effort can return to the provider default with a Host allowlist',
       choices.at(-1)?.model === first.model && !Object.hasOwn(choices.at(-1), 'reasoningEffort'))
+    await app.renderDraft({ ...withControls, modelControls: {
+      speed: { options: ['fast'], value: 'fast' }, contextWindow: { options: [500000], value: 500000 },
+    } })
+    check('fixed draft settings keep their trigger labels without editable rows', !slider('speed') && !slider('contextWindow')
+      && query('[data-t3mp-speed="fast"]') && query('[data-t3mp-window="500000"]') && slider('effort'))
     await app.renderDraft({ ...draft, modelControls: { efforts: [] } })
     check('an empty draft effort allowlist hides both the row and the trigger effort',
       slider('effort') === null && query('.t3mp-trigger-effort') === null)

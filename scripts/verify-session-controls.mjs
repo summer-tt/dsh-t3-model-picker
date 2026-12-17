@@ -643,6 +643,7 @@ try {
   await page.evaluate(sessionId => window.fixture.render(sessionId, true), legacyRunning)
   await reopen()
   for (const slider of [speed, effort, windowSize]) assert.equal(await slider.getAttribute('aria-disabled'), 'true')
+  await panel.getByRole('status').filter({ hasText: /Reopen the picker to retry.*session is idle/ }).waitFor()
   assert.equal(await panel.locator('.t3mp-level:enabled, .t3mp-model-default:enabled').count(), 0)
   const lockedTrack = panel.locator('.t3mp-segmented .t3mp-scale').first()
   await lockedTrack.scrollIntoViewIfNeeded()
@@ -1148,6 +1149,39 @@ try {
   await page.keyboard.press('Escape')
   await rows.first().waitFor({ state: 'hidden' })
   waitPosts(writesBefore)
+  // Fixed Host values still identify the effective budget and tier on the trigger.
+  getOverride = address => {
+    const value = readControls(address)
+    value.speed.options = [value.speed.value]
+    value.contextWindow.options = [value.contextWindow.value]
+    return { json: { ok: true, value } }
+  }
+  await renderLocal('fixed-controls', true)
+  await trigger.click()
+  await waitValue('effort', '默认')
+  await expectControls('fast', 500000)
+  assert.equal(await segments.count(), 0)
+  assert.equal(await rows.count(), 1)
+  await page.keyboard.press('Escape')
+  await rows.first().waitFor({ state: 'hidden' })
+  getOverride = address => {
+    const value = readControls(address)
+    value.contextWindow.options = [128000, 256000, 500000, 1000000]
+    return { json: { ok: true, value } }
+  }
+  await page.setViewportSize({ width: 320, height: 500 })
+  await renderLocal('four-windows', true)
+  await trigger.click()
+  await waitValue('contextWindow', '500000 tokens')
+  const windows = segments.last().locator('.t3mp-level')
+  assert.deepEqual(await windows.allTextContents(), ['128K', '256K', '500K', '1000K'])
+  assert.ok(await windows.evaluateAll(buttons => buttons.every(button => button.scrollWidth <= button.clientWidth)))
+  await windows.last().click()
+  await waitValue('contextWindow', '1000000 tokens')
+  await page.keyboard.press('Escape')
+  await rows.first().waitFor({ state: 'hidden' })
+  waitPosts(writesBefore)
+  await page.setViewportSize({ width: 500, height: 600 })
   getOverride = undefined
   efforts = previousEfforts
   await page.evaluate(() => window.fixture.setLocale('en'))
@@ -1176,7 +1210,14 @@ try {
     })
     const host = request => routes.get(endpoint).fetch(request)
     const read = () => host(new Request(`${origin}${endpoint}?${new URLSearchParams({ sessionId: id, provider, model })}`))
-    const start = async () => {
+    const configured = {
+      sessionControlRoutes: [{
+        provider, model,
+        speed: { options: ['standard', 'fast', 'ultrafast'], default: 'fast' },
+        contextWindow: { options: [272000, 500000, 872000], default: 500000 },
+      }],
+    }
+    const start = async config => {
       let adapter
       await apply({
         on() {},
@@ -1191,10 +1232,12 @@ try {
           if (deps.includes('connection')) disposers.push(setup({ connection: { fetch: { register } } }))
         },
         logger: { info() {}, warn() {}, error() {} },
-      }, { providerId: provider, dataDir, baseUrl: `http://127.0.0.1:${gateway.address().port}/v1`, apiKey: 'fixture' })
+      }, { providerId: provider, dataDir, baseUrl: `http://127.0.0.1:${gateway.address().port}/v1`, apiKey: 'fixture', ...config })
       const deadline = performance.now() + 4000
-      while (!adapter.listModels(provider).some(entry => entry.id === model)) {
-        assert.ok(performance.now() < deadline, 'Magpie catalog did not load the local model')
+      // After a restart, a disk cache can list the model before the live
+      // directory confirms the revision used for an in-run edit.
+      while (!adapter.listModels(provider).some(entry => entry.id === model) || !(await (await read()).json()).value?.runningEdits) {
+        assert.ok(performance.now() < deadline, 'Magpie did not confirm the live model and its editing capability')
         await delay(10)
       }
     }
@@ -1204,7 +1247,7 @@ try {
     try {
       gateway.listen(0, '127.0.0.1')
       await once(gateway, 'listening')
-      await start()
+      await start(configured)
       const writes = []
       const revisions = []
       await page.route(`${mount}api/magpie-session-controls*`, async route => {
@@ -1232,7 +1275,7 @@ try {
       assert.deepEqual(writes, [200])
       assert.equal(current.reasoningEffort, 'low')
       await stop()
-      await start()
+      await start(configured)
       const saved = (await (await read()).json()).value
       assert.equal(saved.speed.value, 'ultrafast')
       assert.equal(saved.contextWindow.value, 872000)
@@ -1253,6 +1296,29 @@ try {
       assert.equal(revisions[1], saved.revision, 'both editors started from the same post-reload revision')
       assert.deepEqual(await counts(), [before[0], before[1] + 1])
       assert.equal((await (await read()).json()).value.speed.value, 'fast')
+      // Removing the model list must keep a catalogued effort editable during
+      // the same run, even when this session has persisted optional settings.
+      await stop()
+      agent.status = 'running'
+      await start({})
+      const unlisted = (await (await read()).json()).value
+      assert.equal(unlisted.runningEdits, true)
+      assert.equal(unlisted.speed, undefined)
+      assert.equal(unlisted.contextWindow, undefined)
+      await page.evaluate(id => { window.fixture.reset(); window.fixture.render(id, true, true) }, id)
+      await trigger.click()
+      await waitValue('effort', 'low')
+      assert.equal(await panel.getByRole('slider').count(), 1)
+      await panel.getByRole('button', { name: 'high', exact: true }).click()
+      const receipt = page.waitForResponse(response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname.endsWith(endpoint))
+      const change = await submitControls()
+      assert.deepEqual(change, { sessionId: id, provider, model, allowRunning: true,
+        expectedRevision: unlisted.revision, changes: { reasoningEffort: 'high' } })
+      assert.equal((await receipt).status(), 200)
+      await page.waitForFunction(() => document.querySelector('.t3mp-trigger-effort')?.textContent === 'high')
+      assert.equal(current.reasoningEffort, 'high')
+      assert.deepEqual(writes, [200, 409, 200])
     } finally {
       await stop()
       await new Promise(resolve => gateway.close(resolve))

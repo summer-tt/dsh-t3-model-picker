@@ -102,6 +102,13 @@ window.__ModuleLoader__.load({
       'warning.windowUnknown': 'The host could not use the smaller window.',
       'status.switchingModel': 'Switching model…',
       'status.controlsLoading': 'Loading session controls…',
+      'status.controlsIdleOnly': 'These settings are unavailable during this run. Reopen the picker to retry or wait until the session is idle.',
+      'status.draftControls': 'Close to save changes. Press Esc to discard.',
+      'error.controlsChanged': 'The model or its available settings changed. Reopen the picker to review your changes.',
+      'status.controlsUnavailable': 'Session controls are unavailable. Check the connection and session permissions.',
+      'status.modelUnavailable': 'This model is unavailable. Refresh the catalog or select another model.',
+      'status.singleEffort': 'Only one reasoning level is available.',
+      'status.teamSaving': 'Saving teamwork settings…',
       'trigger.controlsError': 'Session controls unavailable. Open the model picker to retry.',
       'trigger.controlsStale': 'Showing the last confirmed session controls. Open the model picker to retry.',
       'error.sessionInactive': 'The session is not active yet.',
@@ -170,6 +177,13 @@ window.__ModuleLoader__.load({
       'warning.windowUnknown': 'Host 无法使用缩小后的窗口。',
       'status.switchingModel': '正在切换模型…',
       'status.controlsLoading': '正在加载会话控件…',
+      'status.controlsIdleOnly': '运行中暂时无法调整这些设置。请重新打开菜单重试，或等会话空闲后再试。',
+      'status.draftControls': '关闭菜单保存更改，按 Esc 放弃。',
+      'error.controlsChanged': '模型或可用设置已变化，请重新打开菜单检查未保存的更改。',
+      'status.controlsUnavailable': '会话设置暂不可用，请检查连接和会话权限。',
+      'status.modelUnavailable': '当前模型不可用，请刷新模型目录或选择其他模型。',
+      'status.singleEffort': '当前模型只提供一个推理档位。',
+      'status.teamSaving': '正在保存团队协作设置…',
       'trigger.controlsError': '会话设置未加载，请打开模型菜单重试。',
       'trigger.controlsStale': '刷新失败，当前显示上次确认的会话设置。请打开模型菜单重试。',
       'error.sessionInactive': '会话尚未激活。',
@@ -664,7 +678,8 @@ window.__ModuleLoader__.load({
             : await selectChild(selection, signal)
           signal.throwIfAborted()
           const selected = originalSelection(value?.selected)
-          if (selected?.provider !== selection.provider || selected.model !== selection.model) {
+          if (selected?.provider !== selection.provider || selected.model !== selection.model
+            || selected.reasoningEffort !== selection.reasoningEffort) {
             throw new Error('Invalid model selection response')
           }
           return selected
@@ -748,6 +763,13 @@ window.__ModuleLoader__.load({
       return record(control) && validOptions(control.options, validate) && control.options.includes(control.value)
     }
 
+    // An empty successful response delegates to the provider's own model directory.
+    // A missing extension is also normal on a native-only Host. Never infer this
+    // from a failed read, a legacy controls payload or a Magpie batch refusal.
+    function nativeControls(view) {
+      return view === null || (record(view) && Object.keys(view).length === 0)
+    }
+
     function draftControlValue(control, selected) {
       return control?.options.includes(selected) ? selected : control?.value
     }
@@ -774,7 +796,7 @@ window.__ModuleLoader__.load({
       const { pendingWindow, windowWarning, contextWindow } = value
       return (value.batch === undefined || (value.batch === true && typeof value.revision === 'string'
           && (value.reasoningEffort === null || validEffort(value.reasoningEffort))))
-        && (value.runningEdits === undefined || (value.runningEdits === true && value.batch === true))
+        && (value.runningEdits === undefined || (typeof value.runningEdits === 'boolean' && value.batch === true))
         && (value.speed === undefined || validControl(value.speed, speed => SPEEDS.has(speed)))
         && (contextWindow === undefined || validControl(contextWindow, validTokens))
         && (value.efforts === undefined || validOptions(value.efforts, validEffort))
@@ -852,18 +874,16 @@ window.__ModuleLoader__.load({
       const gatewayError = remote && payload?.ok === false && typeof payload.error?.code === 'string' ? payload.error : undefined
       if (change === undefined) {
         const missingEndpoint = response.status === 404 || response.status === 405
-        if (!remote && missingEndpoint && hostError === undefined) return null
+        if (!remote && missingEndpoint && payload?.error === undefined) return null
         if (remote && missingEndpoint && (gatewayError?.code === 'remote-unsupported'
-          || (gatewayError === undefined && hostError === undefined))) return null
-        if (remote && response.status === 404 && hostError === 'Session not found') return null
+          || payload?.error === undefined)) return null
+        if (remote && response.status === 404 && hostError === 'Session not found') return SESSION_INACTIVE
         if (response.status === 404 && hostError === 'Session is not active') return SESSION_INACTIVE
       }
       if (!response.ok || payload?.ok === false) {
         const error = new Error(hostError || gatewayError?.message || gatewayError?.code || `HTTP ${response.status}`)
-        if (remote) {
-          error.status = response.status
-          error.code = gatewayError?.code
-        }
+        error.status = response.status
+        error.code = gatewayError?.code
         error.rejected = (hostError !== undefined || gatewayError !== undefined) && response.status >= 400 && response.status < 500
         throw error
       }
@@ -878,6 +898,7 @@ window.__ModuleLoader__.load({
 
     function controlErrorMessage(error, t) {
       if (error === SESSION_INACTIVE) return t('error.sessionInactive')
+      if (error?.message === 'stale-session-controls') return t('error.controlsChanged')
       if (error?.message === 'invalid-session-controls') return t('error.controlsInvalid')
       if (error?.name === 'TimeoutError') return t('error.controlsTimeout')
       if (error?.code === 'session/writer-held') return t('error.sessionInUse')
@@ -1220,10 +1241,10 @@ window.__ModuleLoader__.load({
           const remaining = { ...changes }
           let error
           try {
-            if (batch.isCurrent?.() === false) throw new Error('Model selection changed')
+            if (batch.isCurrent?.() === false) throw new Error('stale-session-controls')
             await verify(entry)
             if (signal.aborted) return
-            if (batch.isCurrent?.() === false) throw new Error('Model selection changed')
+            if (batch.isCurrent?.() === false) throw new Error('stale-session-controls')
             if (base?.batch === true) {
               // A known candidate resolution can advance the revision while this draft is open.
               const writeBase = rebaseWindowSettlement(predecessor?.receipt ?? base, entry.confirmed)
@@ -2077,25 +2098,53 @@ window.__ModuleLoader__.load({
       } : draft === null ? confirmed : draft.base
       const menuBatch = canGuard && menuControls?.batch === true
       const nativeRemoteEffort = remoteControls !== undefined && menuControls?.batch !== true
-      const remoteControlsLocked = remoteControls !== undefined && (!canGuard || entry?.loadError !== undefined)
-      // Cached controls can still identify the last confirmed values, but
-      // their revision is not a fresh basis for editing a local session.
-      const staleLocalControls = localAddress !== null && entry?.loadError !== undefined
-        && (confirmed?.batch === true || confirmed?.speed !== undefined || confirmed?.contextWindow !== undefined)
-      const controlsLocked = locked || controlsBusy || teamPending
-        || staleLocalControls || (localAddress !== null && entry?.inactive === true)
-        || (running && !(menuBatch && confirmed?.runningEdits === true && menuControls.runningEdits === true))
+      const revokedDisplay = remoteControls !== undefined && (remoteControls.authority.blocked || entry?.displayRejected
+        || (entry?.confirmedAuthority !== undefined && entry.confirmedAuthority !== remoteControls.authority))
+      // A history grant only controls cached labels. A live batch has its own
+      // authorization and revision, but a native edit has no such receipt.
+      const blockedNative = revokedDisplay && (!menuBatch || child)
+      // Older Magpie installations can return an empty view for unlisted
+      // models. Only a positive Host capability unlocks their controls.
+      const nativeRoute = provider !== 'magpie' && provider !== 'dsh-magpie-connect'
+        && nativeControls(confirmed) && nativeControls(menuControls)
+      const runningBatch = menuBatch && confirmed?.runningEdits === true && menuControls.runningEdits === true
+      const loadingControls = entry !== null && entry.loadError === undefined
+        && (confirmed === undefined || (running && nativeRoute && entry.reading !== undefined))
+      // Preserve the idle local fallback on a transient first lookup failure.
+      // Cached controls, authorization failures and running sessions never use it.
+      const legacyIdle = !running && localAddress !== null && confirmed === undefined
+        && entry?.loadError?.status === 503
+      function disabledReason(field) {
+        if (controlsBusy) return 'status.switchingModel'
+        if (locked || !available || (running && revokedDisplay) || (blockedNative && field === 'effort')) return 'status.controlsUnavailable'
+        if (teamPending) return 'status.teamSaving'
+        if (currentRow?.unavailable || (running && (catalog.status === 'error' || state.status === 'error'))) {
+          return 'status.modelUnavailable'
+        }
+        if (draftMode) return field !== 'effort' && !onSelectModelControl ? 'status.controlsUnavailable' : undefined
+        if (entry?.inactive) return 'error.sessionInactive'
+        if (entry?.loadError !== undefined && !legacyIdle) return 'status.controlsUnavailable'
+        if (loadingControls) return 'status.controlsLoading'
+        if (entry === null) return 'status.controlsUnavailable'
+        // Continuable children have their own RPC and can appear in views
+        // without a composer prompt to guard.
+        if (field === 'effort' && child) return
+        if (!canGuard) return 'status.controlsUnavailable'
+        if (running && !runningBatch) {
+          if (field !== 'effort' || !nativeRoute) return 'status.controlsIdleOnly'
+          if (!routableKnown || state.status !== 'ready') return 'status.loading'
+        }
+      }
       const { efforts, speed, contextWindow } = menuControls ?? {}
-      const loadingControls = entry !== null && confirmed === undefined && entry.loadError === undefined
       const options = useMemo(() => {
         const effortOptions = reasoning?.efforts
           .filter(level => level.id !== undefined && (efforts === undefined || efforts.includes(level.id)))
           .map(level => ({ value: level.id, label: level.name })) ?? []
         // Legacy selection keeps its original effective default and list ordering.
-        if (reasoning !== undefined && menuBatch) {
+        if (effortOptions.length > 0 && menuBatch) {
           effortOptions.push({ value: null, label: t('effort.providerDefault') })
-        } else if (reasoning !== undefined && reasoning.defaultEffort === undefined
-          && (efforts === undefined || (draftMode && effortOptions.length > 0))) {
+        } else if (effortOptions.length > 0 && reasoning.defaultEffort === undefined
+          && (efforts === undefined || draftMode)) {
           effortOptions.unshift({ value: null, label: t('effort.providerDefault') })
         }
         return {
@@ -2109,11 +2158,9 @@ window.__ModuleLoader__.load({
         }
       }, [reasoning, efforts, menuBatch, draftMode, speed, contextWindow, t])
       const effectiveEffort = values.reasoningEffort ?? reasoning?.defaultEffort
-      const effortLabel = reasoning === undefined || (draftMode && efforts !== undefined && options.effort.length === 0) ? undefined
+      const effortLabel = reasoning === undefined || options.effort.length === 0 ? undefined
         : effectiveEffort === undefined ? t('effort.providerDefault')
         : reasoning.efforts.find(level => level.id === effectiveEffort)?.name ?? effectiveEffort
-      const revokedDisplay = remoteControls !== undefined && (remoteControls.authority.blocked || entry?.displayRejected
-        || (entry?.confirmedAuthority !== undefined && entry.confirmedAuthority !== remoteControls.authority))
       const useDisplay = confirmed === undefined || entry?.inactive === true
       const shownWindow = revokedDisplay ? undefined : useDisplay && effectiveWindow === undefined ? remoteDisplay?.window : effectiveWindow
       const shownSpeed = revokedDisplay ? undefined : useDisplay && values.speed === undefined ? remoteDisplay?.speed : values.speed
@@ -2140,7 +2187,7 @@ window.__ModuleLoader__.load({
       const displayEffort = liveBatch ? confirmed.reasoningEffort
         : cachedLabel !== undefined && sameEffort ? cachedLabel.effort : current?.reasoningEffort
       const displayEffectiveEffort = displayEffort ?? displayReasoning?.defaultEffort
-      const remoteEffort = displayReasoning === undefined ? undefined : displayEffectiveEffort === undefined
+      const remoteEffort = displayReasoning === undefined || (currentRow && !options.effort.length) ? undefined : displayEffectiveEffort === undefined
         ? t('effort.providerDefault')
         : displayReasoning.efforts.find(level => level.id === displayEffectiveEffort)?.name ?? displayEffectiveEffort
       const matchingLabel = busy ? undefined : cachedLabel
@@ -2172,16 +2219,32 @@ window.__ModuleLoader__.load({
         load()
       }, [load])
 
+      // The host can withdraw runningEdits or claim a native route while an
+      // editor is open. An old draft must never change its transport on close.
+      const writableDraft = canGuard && !locked && !blockedNative && (menuBatch
+        ? confirmed?.batch === true && (!running || (runningBatch && !revokedDisplay))
+        : !confirmed?.batch && (!running || (nativeRoute && routableKnown && currentRow?.unavailable === false && state.status === 'ready')))
       const saveDraft = useCallback(() => {
         const draft = draftRef.current
         draftRef.current = null
         if (draft === null || draft.entry !== entry || Object.keys(draft.changes).length === 0 || getBinding() !== binding) return
-        const isCurrent = remoteControls === undefined ? undefined : () => remoteControls.isAddressCurrent(entry.address)
-        const latest = isCurrent === undefined ? directory.getSnapshot().current : null
-        if (isCurrent ? isCurrent() : latest?.provider === entry.address.provider && latest?.model === entry.address.model) {
-          controlOperations.commit(entry, draft.changes, draft.base, draft.predecessor, select, isCurrent)
+        const isCurrent = () => {
+          if (!writableDraft || getBinding() !== binding || entry.inactive || (entry.loadError !== undefined && !legacyIdle)) return false
+          if (remoteControls) return remoteControls.isAddressCurrent(entry.address)
+          const { current: latest, groups, status } = directory.getSnapshot()
+          if (running && !draft.base?.batch) {
+            const group = groups.find(group => group.id === entry.address.provider)
+            const model = group?.models.find(model => model.id === entry.address.model)
+            const levels = model?.reasoning?.efforts
+            const target = draft.changes.reasoningEffort
+            if (status !== 'ready' || !levels?.some(level => validEffort(level.id) && (target === null || level.id === target))) return false
+          }
+          return latest?.provider === entry.address.provider && latest?.model === entry.address.model
         }
-      }, [binding, controlOperations, directory, entry, getBinding, remoteControls, select])
+        // The save queue checks isCurrent before any I/O. A revoked draft must
+        // follow the same unsaved-changes and submission path as a rejected POST.
+        controlOperations.commit(entry, draft.changes, draft.base, draft.predecessor, select, isCurrent)
+      }, [binding, controlOperations, directory, entry, getBinding, legacyIdle, remoteControls, running, select, writableDraft])
 
       const close = useCallback((restoreFocus, cancel = false) => {
         if (!openRef.current) return
@@ -2264,7 +2327,7 @@ window.__ModuleLoader__.load({
       }, [close, show])
 
       const edit = (field, value, restoring = false) => {
-        if (!openRef.current || entry === null || controlsLocked || loadingControls || remoteControlsLocked) return
+        if (!openRef.current || entry === null || disabledReason(field === 'reasoningEffort' ? 'effort' : field)) return
         const baseline = batchEnabled ? values : { ...values, reasoningEffort: effectiveEffort ?? null }
         const editing = draftRef.current ?? {
           entry, values: baseline, base: canGuard ? confirmed : null, predecessor: pending.at(-1), changes: {}, restored: new Set(),
@@ -2682,20 +2745,21 @@ window.__ModuleLoader__.load({
         contextWindow: editedValues.contextWindow,
       }
       const keepControls = (nativeRemoteEffort || child) && pendingTarget?.provider === provider && pendingTarget?.model === model
-      const controlRows = Object.entries(options).filter(([, choices]) => choices.length > 0).map(([field, choices]) => {
+      const visibleControls = Object.entries(options).filter(([field, choices]) => choices.length > (field === 'effort' ? 0 : 1))
+      const reasons = new Set()
+      const controlRows = visibleControls.map(([field, choices]) => {
         const useNativeEffort = field === 'effort' && (draftMode || nativeRemoteEffort || child)
-        const requiresBoundControls = !draftMode && !useNativeEffort
         const value = controlValues[field]
         const isListed = choices.some(choice => choice.value === value)
+        const reason = disabledReason(field) ?? (isListed && choices.length === 1 ? 'status.singleEffort' : undefined)
+        if (reason) reasons.add(reason)
         return h(DiscreteControl, {
           key: `${sessionId}\u0000${provider}\u0000${model}\u0000${field}`,
           field, t,
           label: t(`${field}.row`),
           options: isListed ? choices : [{ value, label: effortLabel, selectable: false }, ...choices],
           value,
-          disabled: (child && field === 'effort' ? locked || controlsBusy : controlsLocked)
-            || (requiresBoundControls && (entry === null || loadingControls || remoteControlsLocked))
-            || (field !== 'effort' && (draftMode ? onSelectModelControl === undefined : !canGuard)),
+          disabled: reason !== undefined,
           edit: (value) => {
             if (useNativeEffort) {
               const selection = { provider, model, ...(value === null ? {} : { reasoningEffort: value }) }
@@ -2726,12 +2790,17 @@ window.__ModuleLoader__.load({
         )
       } else if (loadingControls) {
         controlsFeedback = h('div', { className: 't3mp-status', role: 'status' }, t('status.controlsLoading'))
+      } else if (reasons.size > 0) {
+        controlsFeedback = h('div', { className: 't3mp-warning', role: 'status' }, [...reasons].map(reason => t(reason)).join(' '))
+      } else if (draft && Object.keys(draft.changes).length > 0) {
+        controlsFeedback = h('div', { className: 't3mp-status', role: 'status' }, t('status.draftControls'))
       }
       const restorable = Object.entries(entry?.failed ?? {}).filter(([field, value]) => options[field === 'reasoningEffort' ? 'effort' : field]
         .some(choice => choice.value === value))
       const saveFeedback = entry?.failure === undefined ? null : h('div', { className: 't3mp-unsaved' },
         restorable.length === 0 ? null : h('button', {
-          type: 'button', className: 't3mp-retry', disabled: controlsLocked,
+          type: 'button', className: 't3mp-retry',
+          disabled: restorable.some(([field]) => disabledReason(field === 'reasoningEffort' ? 'effort' : field)),
           onClick: () => {
             for (const [field, value] of restorable) edit(field, value, true)
           },
@@ -2791,7 +2860,7 @@ window.__ModuleLoader__.load({
           'aria-label': [triggerAria, ...controlLabels, triggerProviderName].filter(Boolean).join(' · '),
           'aria-haspopup': 'dialog',
           'aria-expanded': open,
-          title: [triggerLabel, ...controlLabels, triggerProviderName, toggleLabel()].filter(Boolean).join(' · '),
+          title: [triggerLabel, ...controlLabels, triggerProviderName, locked ? t('status.controlsUnavailable') : toggleLabel()].filter(Boolean).join(' · '),
           disabled: locked,
           onClick: toggle,
         },
