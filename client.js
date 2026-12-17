@@ -776,6 +776,8 @@ window.__ModuleLoader__.load({
 
     const WINDOW_REFRESH_MS = 1000
     const SESSION_INACTIVE = Symbol('session inactive')
+    const SESSION_NOT_FOUND = Symbol('session not found')
+    const inactiveSession = value => value === SESSION_INACTIVE || value === SESSION_NOT_FOUND
     const INACTIVE_RETRY_MS = [250, 750]
     const WINDOW_REASON_KEYS = new Map([
       ['unavailable', 'warning.windowUnavailable'],
@@ -877,7 +879,7 @@ window.__ModuleLoader__.load({
         if (!remote && missingEndpoint && payload?.error === undefined) return null
         if (remote && missingEndpoint && (gatewayError?.code === 'remote-unsupported'
           || payload?.error === undefined)) return null
-        if (remote && response.status === 404 && hostError === 'Session not found') return SESSION_INACTIVE
+        if (remote && response.status === 404 && hostError === 'Session not found') return SESSION_NOT_FOUND
         if (response.status === 404 && hostError === 'Session is not active') return SESSION_INACTIVE
       }
       if (!response.ok || payload?.ok === false) {
@@ -1041,7 +1043,7 @@ window.__ModuleLoader__.load({
         },
         confirm(address, currentGrant, confirmed) {
           const { sessionId, provider, model } = address
-          if (currentGrant === undefined || currentGrant !== grant(sessionId) || confirmed === SESSION_INACTIVE) return
+          if (currentGrant === undefined || currentGrant !== grant(sessionId) || inactiveSession(confirmed)) return
           const window = confirmed?.contextWindow?.value
           const speed = confirmed?.speed?.value
           if (window === undefined && speed === undefined) { forget(sessionId); return }
@@ -1075,7 +1077,7 @@ window.__ModuleLoader__.load({
       const captureDisplay = entry => entry.displayScopes?.values().next().value?.()
       const confirm = (entry, confirmed, scope, saved = false) => {
         entry.confirmed = confirmed
-        entry.inactive = false
+        entry.inactive = undefined
         entry.confirmedAuthority = scope?.authority
         entry.confirmedProjectionEffort = scope?.projectedEffort
         entry.displayRejected = false
@@ -1134,14 +1136,14 @@ window.__ModuleLoader__.load({
         void requestSessionControls(entry.address, entry.session.signal).then((confirmed) => {
           if (entry.session.signal.aborted || entry.reading !== tag || entry.refreshRequested) return
           entry.loadError = undefined
-          if (confirmed !== SESSION_INACTIVE) {
+          if (!inactiveSession(confirmed)) {
             confirm(entry, confirmed, scope)
             return
           }
           // Remote labels have a separate authorization-scoped cache. Local
           // values stay with this binding and model while its agent starts.
           if (entry.address.sessionId.startsWith('zr~')) confirm(entry, null)
-          entry.inactive = true
+          entry.inactive = confirmed
           if (retry < INACTIVE_RETRY_MS.length && canRetry(entry)) {
             entry.inactiveRetry = window.setTimeout(() => {
               if (canRetry(entry)) load(entry, undefined, retry + 1)
@@ -1179,7 +1181,7 @@ window.__ModuleLoader__.load({
         entry.verifying = requestSessionControls(entry.address, signal).then((confirmed) => {
           if (signal.aborted) throw signal.reason
           const uncertain = entry.unknown
-          if (confirmed === null || confirmed === SESSION_INACTIVE || (uncertain !== 'legacy' && confirmed.batch !== true)) {
+          if (confirmed === null || inactiveSession(confirmed) || (uncertain !== 'legacy' && confirmed.batch !== true)) {
             throw new Error('invalid-session-controls')
           }
           if (record(uncertain) && confirmsBatch(confirmed, uncertain.verifyBase, uncertain.changes, true)) {
@@ -2112,7 +2114,11 @@ window.__ModuleLoader__.load({
         && nativeControls(confirmed) && nativeControls(menuControls)
       const runningBatch = menuBatch && confirmed?.runningEdits === true && menuControls.runningEdits === true
       const runningNativeDraft = (running || draft?.running === true) && !menuBatch
-      const loadingControls = entry !== null && entry.loadError === undefined
+      // Only the child selection RPC can restore a nonresident continuable
+      // child. Neither a missing session nor a later refusal grants this path.
+      const restoreChild = child && !running && entry?.inactive === SESSION_INACTIVE
+        && entry.reading === undefined && (entry.loadError === undefined || entry.loadError === SESSION_INACTIVE)
+      const loadingControls = entry !== null && !restoreChild && entry.loadError === undefined
         && (confirmed === undefined || (runningNativeDraft && nativeRoute && entry.reading !== undefined))
       // Preserve the idle local fallback on a transient first lookup failure.
       // Cached controls, authorization failures and running sessions never use it.
@@ -2126,6 +2132,7 @@ window.__ModuleLoader__.load({
           return 'status.modelUnavailable'
         }
         if (draftMode) return field !== 'effort' && !onSelectModelControl ? 'status.controlsUnavailable' : undefined
+        if (field === 'effort' && restoreChild) return
         if (entry?.inactive) return 'error.sessionInactive'
         if (entry?.loadError !== undefined && !legacyIdle) return 'status.controlsUnavailable'
         if (loadingControls) return 'status.controlsLoading'
@@ -2165,7 +2172,7 @@ window.__ModuleLoader__.load({
       const effortLabel = reasoning === undefined || options.effort.length === 0 ? undefined
         : effectiveEffort === undefined ? t('effort.providerDefault')
         : reasoning.efforts.find(level => level.id === effectiveEffort)?.name ?? effectiveEffort
-      const useDisplay = confirmed === undefined || entry?.inactive === true
+      const useDisplay = confirmed === undefined || entry?.inactive !== undefined
       const shownWindow = revokedDisplay ? undefined : useDisplay && effectiveWindow === undefined ? remoteDisplay?.window : effectiveWindow
       const shownSpeed = revokedDisplay ? undefined : useDisplay && values.speed === undefined ? remoteDisplay?.speed : values.speed
       const windowLabel = busy || shownWindow === undefined ? undefined

@@ -631,6 +631,7 @@ async function checkSessionRouting() {
   const childCalls = []
   const controlWrites = []
   let forgedReceipt = false
+  let controlsError
   const directoryFor = id => {
     if (!directories.has(id)) {
       const store = createStore({ status: 'ready', groups: GROUPS, current: defaultModel, failures: [], error: null })
@@ -651,6 +652,7 @@ async function checkSessionRouting() {
     },
     handleControlsRequest(url, request) {
       if (request.method === 'POST') controlWrites.push(JSON.parse(request.body))
+      if (controlsError) return Response.json({ ok: false, error: controlsError.error }, { status: controlsError.status })
       return Response.json({ ok: true, value: {
         batch: true, revision: '1', reasoningEffort: 'medium', efforts: ['low', 'medium', 'high'],
         speed: { options: ['standard', 'fast'], value: 'fast' },
@@ -717,6 +719,38 @@ async function checkSessionRouting() {
       && !app.hostRequests.some(request => request.operation.startsWith('select')))
     check('local and remote child switches do not affect other Sessions', localCalls.length === 3
       && other.store.getSnapshot().current === defaultModel && defaultModel.model === CURRENT.model)
+
+    // Only the subagent selection RPC can restore an idle, nonresident child.
+    const inactive = { status: 404, error: 'Session is not active' }
+    const coldId = 'cold-child'
+    addresses.set(coldId, { mode: 'continuable', childSessionId: coldId, parentSessionId: 'root' })
+    controlsError = inactive
+    await open(coldId, runningChild)
+    await changeSlider(app, effort(), 0)
+    check('an inactive running child cannot change effort', effort()?.getAttribute('aria-disabled') === 'true' && localCalls.length === 3)
+    await app.render(1, { sessionId: coldId, composerId: 'composer' })
+    await changeSlider(app, effort(), 0)
+    check('an idle inactive child changes effort through its own directory', localCalls.length === 4
+      && localCalls.at(-1).id === coldId && localCalls.at(-1).selection.reasoningEffort === 'low' && !controlWrites.length)
+    const localCount = localCalls.length
+    for (const [status, error] of [[403, 'Forbidden'], [404, 'Not found'], [503, 'Unavailable']]) {
+      controlsError = { status, error }
+      await app.emit('llm/models-updated')
+      await changeSlider(app, effort(), 2)
+      check(`an idle child cannot reuse the inactive response after ${status}`, effort()?.getAttribute('aria-disabled') === 'true'
+        && localCalls.length === localCount && !controlWrites.length)
+    }
+    controlsError = { status: 404, error: 'Session not found' }
+    await open(remoteId, { useProjection: () => projection })
+    await changeSlider(app, effort(), 2)
+    check('a missing remote session cannot be restored as an inactive child', effort()?.getAttribute('aria-disabled') === 'true'
+      && childCalls.length === 3 && !controlWrites.length)
+    controlsError = inactive
+    await app.emit('llm/models-updated')
+    await changeSlider(app, effort(), 2)
+    check('a remote idle inactive child uses the subagent RPC', childCalls.length === 4
+      && childCalls.at(-1).request.childSessionId === remoteId && childCalls.at(-1).request.reasoningEffort === 'high'
+      && !controlWrites.length)
   } finally {
     await app.unmount()
     app.dispose()
