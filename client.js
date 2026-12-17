@@ -1752,6 +1752,7 @@ window.__ModuleLoader__.load({
       const listedChild = useSessions(snapshot => snapshot.byId[sessionId]?.origin === 'subagent')
       return h(ModelPicker, {
         ...props, load, state, catalog, setTeamEnabled, teamMode, modelSelection, running, sessionOpen,
+        projectedEffort: state.current?.reasoningEffort,
         showTeam: !props.child && !addressedChild && !listedChild,
       })
     }

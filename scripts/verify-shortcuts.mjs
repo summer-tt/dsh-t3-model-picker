@@ -806,7 +806,7 @@ async function checkRunningEfforts() {
     }),
     handleControlsRequest(url, request) {
       if (request.method === 'POST') writes.push(JSON.parse(request.body))
-      return reply()
+      return reply(request)
     },
     handleHostRequest(request) {
       const value = request.operation === 'modelCatalog'
@@ -959,6 +959,39 @@ async function checkRunningEfforts() {
       check(`${sessionId} restored draft applies once and releases the submission`, result.ok && app.sends.length === sends + 1
         && local.length === selections + 1 && local.at(-1).selection.reasoningEffort === 'low' && !writes.length)
     }
+
+    // A second client changes effort on the same model, first with this
+    // picker closed, then while a local effort draft is open.
+    const sessionId = 'another-editor'
+    let reads = 0
+    let host = { ...batch, runningEdits: true }
+    reply = request => {
+      if (request.method === 'POST') return Response.json({ ok: false, error: 'Conflict' }, { status: 409 })
+      reads++
+      return Response.json({ ok: true, value: host })
+    }
+    const project = reasoningEffort => app.act(() => directory.setSnapshot({ ...directory.getSnapshot(), current: { ...CURRENT, reasoningEffort } }))
+    await project('medium')
+    await app.render(1, { ...running, sessionId })
+    const label = () => query('.t3mp-trigger-effort')?.textContent
+    const initialReads = reads
+    host = { ...host, revision: '2', reasoningEffort: 'high' }
+    await project('high')
+    check('a closed local picker refreshes the same model after an external effort change', label() === 'High' && reads === initialReads + 1)
+    await project('high')
+    check('repeating the same projection does not cause another read', reads === initialReads + 1)
+    await open({ ...running, sessionId })
+    await changeSlider(app, effort(), 0)
+    host = { ...host, revision: '3', reasoningEffort: 'medium' }
+    await project('medium')
+    check('an external change updates the trigger without replacing an open draft', label() === 'Medium' && effort()?.getAttribute('aria-valuetext') === 'Low')
+    const beforeSend = app.sends.length
+    await app.act(async () => { result = await app.submit(sessionId) })
+    check('the draft retains its original revision and a conflict blocks sending', !result.ok && app.sends.length === beforeSend
+      && writes.length === 1 && writes[0].expectedRevision === '2' && writes[0].changes.reasoningEffort === 'low')
+    await open({ ...running, sessionId })
+    check('the conflicting draft is recoverable and the trigger keeps the confirmed effort', label() === 'Medium'
+      && query('.t3mp-unsaved button')?.disabled === false)
   } finally {
     await app.unmount()
     app.dispose()
