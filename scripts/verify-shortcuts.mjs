@@ -864,6 +864,41 @@ async function checkRunningEfforts() {
     if (app.panels()) await close()
     check('denials, inactive sessions, stale drafts and disconnection sent no selections or control updates',
       local.length === 2 && remoteCalls().length === 1 && !writes.length)
+
+    await app.connect(2)
+    for (const sessionId of ['still-running', 'finished']) {
+      const selections = local.length
+      const sends = app.sends.length
+      const props = { ...running, sessionId }
+      await app.act(() => directory.setSnapshot({ ...directory.getSnapshot(), current: CURRENT }))
+      await open(props)
+      await changeSlider(app, effort(), 0)
+      let finish
+      reply = () => new Promise(resolve => { finish = resolve })
+      await app.emit('llm/models-updated')
+      check(`${sessionId} refresh disables the edited effort`, disabled() && typeof finish === 'function')
+      if (sessionId === 'finished') {
+        props.useSession = selector => selector({ running: false, openState: 'open' })
+        await app.render(1, props)
+      }
+      await close()
+      check(`${sessionId} close during a refresh does not select the draft`, local.length === selections && !writes.length)
+      reply = () => Response.json({ ok: false, error: 'Forbidden' }, { status: 403 })
+      await app.act(async () => { finish(reply()) })
+      check(`${sessionId} still receives the denial after close`, !!query('[data-t3mp-controls-error]'))
+      await app.act(async () => { result = await app.submit(sessionId) })
+      check(`${sessionId} failed draft blocks submission`, !result.ok && app.sends.length === sends && local.length === selections)
+      await open(props)
+      const restore = () => query('.t3mp-unsaved button')
+      check(`${sessionId} denied draft survives but cannot be restored`, restore()?.disabled === true)
+      view({})
+      await app.emit('llm/models-updated')
+      check(`${sessionId} fresh confirmation enables explicit restore`, restore()?.disabled === false)
+      if (restore()) await app.click(restore())
+      await app.act(async () => { result = await app.submit(sessionId) })
+      check(`${sessionId} restored draft applies once and releases the submission`, result.ok && app.sends.length === sends + 1
+        && local.length === selections + 1 && local.at(-1).selection.reasoningEffort === 'low' && !writes.length)
+    }
   } finally {
     await app.unmount()
     app.dispose()

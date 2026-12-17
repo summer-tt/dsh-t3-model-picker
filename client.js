@@ -1413,9 +1413,12 @@ window.__ModuleLoader__.load({
         commit(entry, changes, base, predecessor, select, isCurrent) {
           const { session } = entry
           if (session.signal.aborted) return
-          entry.reading = undefined
+          // Check before superseding a refresh. A rejected draft must leave the
+          // read intact and stay rejected even if permission returns before drain.
+          const current = isCurrent()
+          if (current) entry.reading = undefined
           for (const field of Object.keys(changes)) delete entry.failed[field]
-          const batch = { entry, changes, base, predecessor, select, isCurrent, scope: captureDisplay(entry) }
+          const batch = { entry, changes, base, predecessor, select, isCurrent: () => current && isCurrent(), scope: captureDisplay(entry) }
           entry.pending.push(batch)
           session.queue.push(batch)
           if (session.cycle === undefined) {
@@ -2108,8 +2111,9 @@ window.__ModuleLoader__.load({
       const nativeRoute = provider !== 'magpie' && provider !== 'dsh-magpie-connect'
         && nativeControls(confirmed) && nativeControls(menuControls)
       const runningBatch = menuBatch && confirmed?.runningEdits === true && menuControls.runningEdits === true
+      const runningNativeDraft = (running || draft?.running === true) && !menuBatch
       const loadingControls = entry !== null && entry.loadError === undefined
-        && (confirmed === undefined || (running && nativeRoute && entry.reading !== undefined))
+        && (confirmed === undefined || (runningNativeDraft && nativeRoute && entry.reading !== undefined))
       // Preserve the idle local fallback on a transient first lookup failure.
       // Cached controls, authorization failures and running sessions never use it.
       const legacyIdle = !running && localAddress !== null && confirmed === undefined
@@ -2223,16 +2227,17 @@ window.__ModuleLoader__.load({
       // editor is open. An old draft must never change its transport on close.
       const writableDraft = canGuard && !locked && !blockedNative && (menuBatch
         ? confirmed?.batch === true && (!running || (runningBatch && !revokedDisplay))
-        : !confirmed?.batch && (!running || (nativeRoute && routableKnown && currentRow?.unavailable === false && state.status === 'ready')))
+        : !confirmed?.batch && (!runningNativeDraft || (nativeRoute && routableKnown && currentRow?.unavailable === false && state.status === 'ready')))
       const saveDraft = useCallback(() => {
         const draft = draftRef.current
         draftRef.current = null
         if (draft === null || draft.entry !== entry || Object.keys(draft.changes).length === 0 || getBinding() !== binding) return
         const isCurrent = () => {
           if (!writableDraft || getBinding() !== binding || entry.inactive || (entry.loadError !== undefined && !legacyIdle)) return false
+          if (runningNativeDraft && (entry.reading || !nativeControls(entry.confirmed))) return false
           if (remoteControls) return remoteControls.isAddressCurrent(entry.address)
           const { current: latest, groups, status } = directory.getSnapshot()
-          if (running && !draft.base?.batch) {
+          if (runningNativeDraft) {
             const group = groups.find(group => group.id === entry.address.provider)
             const model = group?.models.find(model => model.id === entry.address.model)
             const levels = model?.reasoning?.efforts
@@ -2244,7 +2249,7 @@ window.__ModuleLoader__.load({
         // The save queue checks isCurrent before any I/O. A revoked draft must
         // follow the same unsaved-changes and submission path as a rejected POST.
         controlOperations.commit(entry, draft.changes, draft.base, draft.predecessor, select, isCurrent)
-      }, [binding, controlOperations, directory, entry, getBinding, legacyIdle, remoteControls, running, select, writableDraft])
+      }, [binding, controlOperations, directory, entry, getBinding, legacyIdle, remoteControls, runningNativeDraft, select, writableDraft])
 
       const close = useCallback((restoreFocus, cancel = false) => {
         if (!openRef.current) return
@@ -2330,7 +2335,7 @@ window.__ModuleLoader__.load({
         if (!openRef.current || entry === null || disabledReason(field === 'reasoningEffort' ? 'effort' : field)) return
         const baseline = batchEnabled ? values : { ...values, reasoningEffort: effectiveEffort ?? null }
         const editing = draftRef.current ?? {
-          entry, values: baseline, base: canGuard ? confirmed : null, predecessor: pending.at(-1), changes: {}, restored: new Set(),
+          entry, running, values: baseline, base: canGuard ? confirmed : null, predecessor: pending.at(-1), changes: {}, restored: new Set(),
         }
         if (editing.entry !== entry) return
         if (restoring) editing.restored.add(field)
