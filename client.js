@@ -12,20 +12,9 @@
  * with Zen's virtual groups removed. Remote Sessions read and write through
  * the Zen route for their own Session, using that Host's original model IDs.
  *
- * Shape and behavior follow T3 Code's ProviderModelPicker: a 44px provider
- * rail on the left (Favorites first), a borderless search field at the top of
- * the results column, model rows that carry a provider footer line, a star
- * toggle per row, and Cmd/Ctrl+1..9 jump shortcuts for the first nine rows of
- * the visible list. Four deliberate departures:
- *   - search results are grouped under provider headings, where T3 renders one
- *     flat ranked list;
- *   - footer sliders expose the session's reasoning effort, request speed,
- *     and context window when the current model supports them;
- *   - the row of the model in use carries a check mark, because this seat is
- *     single-select and the trigger is not always in view;
- *   - Cmd/Ctrl+Shift+M opens and closes the card, which T3 leaves to the
- *     trigger alone, so the picker answers a chord while the composer holds
- *     focus.
+ * The compact picker shares one ranked list between search, navigation and
+ * jump shortcuts. Model, effort, speed and context window open separately
+ * but use the same session-bound draft, permissions and submission guard.
  */
 
 window.__ModuleLoader__.load({
@@ -66,10 +55,16 @@ window.__ModuleLoader__.load({
       'trigger.aria': 'Select model, current {model}',
       'trigger.ariaEffort': 'Select model, current {model}, reasoning effort {effort}',
       'badge.unavailable': 'Unavailable',
-      'search.placeholder': 'Search models...',
+      'search.placeholder': 'Search all sources',
+      'search.clear': 'Clear search',
+      'model.copy': 'Copy model ID: {id}',
+      'model.copied': 'Model ID copied',
+      'model.copyFailed': 'Could not copy the model ID',
+      'model.touchCopy': 'Hold to copy ID',
+      'model.recent': 'Recently used',
       'panel.aria': 'Model picker',
       'rail.aria': 'Providers',
-      'rail.favorites': 'Favorites',
+      'rail.all': 'All providers',
       'favorite.add': 'Add to favorites',
       'favorite.remove': 'Remove from favorites',
       'error.favoritesLoad': 'Could not load or import model favorites: {message}',
@@ -120,7 +115,7 @@ window.__ModuleLoader__.load({
       'trigger.control': '{label} {value}',
       'error.controlsInvalid': 'Invalid session controls response',
       'error.controlsTimeout': 'Request timed out',
-      'team.label': 'Enable agent teamwork',
+      'team.label': 'Agent Teams',
       'team.settings': 'Team settings',
       'team.description': 'Agents can coordinate work with a shared task board in this session. This can increase token usage.',
       'team.disableTitle': 'Disable agent teamwork?',
@@ -141,10 +136,16 @@ window.__ModuleLoader__.load({
       'trigger.aria': '选择模型，当前 {model}',
       'trigger.ariaEffort': '选择模型，当前 {model}，推理等级 {effort}',
       'badge.unavailable': '不可用',
-      'search.placeholder': '搜索模型...',
+      'search.placeholder': '搜索全部来源',
+      'search.clear': '清空搜索',
+      'model.copy': '复制模型 ID · {id}',
+      'model.copied': '已复制模型 ID',
+      'model.copyFailed': '未能复制模型 ID',
+      'model.touchCopy': '长按复制 ID',
+      'model.recent': '最近使用',
       'panel.aria': '模型选择器',
       'rail.aria': '提供方',
-      'rail.favorites': '收藏',
+      'rail.all': '所有提供商',
       'favorite.add': '添加收藏',
       'favorite.remove': '取消收藏',
       'error.favoritesLoad': '无法加载或导入模型收藏：{message}',
@@ -195,7 +196,7 @@ window.__ModuleLoader__.load({
       'trigger.control': '{label} {value}',
       'error.controlsInvalid': '会话控件返回的数据无效',
       'error.controlsTimeout': '请求超时',
-      'team.label': '启用智能体团队协作',
+      'team.label': 'Agent Teams',
       'team.settings': '团队设置',
       'team.description': '智能体可以在当前会话中通过共享任务板协调分工和进度，这可能会增加 token 用量。',
       'team.disableTitle': '确认停用智能体团队协作？',
@@ -206,7 +207,7 @@ window.__ModuleLoader__.load({
       'team.disableClose': '关闭',
       'team.failed': '无法保存智能体团队协作设置：{message}',
       'warning.groupLoad': '{name} 加载失败：{message}',
-      'group.models': '{count} 个模型',
+      'group.models': '共 {count} 个模型',
       'shortcut.aria': '快捷键 {label}',
     }
 
@@ -272,7 +273,7 @@ window.__ModuleLoader__.load({
     /** Concatenated searchable text; also the deterministic tie-breaker. */
     function searchText(row) {
       return normalize([
-        row.model.name, row.model.description, row.provider, row.providerName,
+        row.model.name, row.model.id, row.model.description, row.provider, row.providerName,
       ].filter(value => typeof value === 'string' && value.length > 0).join(' '))
     }
 
@@ -286,8 +287,8 @@ window.__ModuleLoader__.load({
       const providerName = normalize(row.providerName)
       const combined = searchText(row)
       const fields = description === ''
-        ? [name, provider, providerName, combined]
-        : [name, description, provider, providerName, combined]
+        ? [name, normalize(row.model.id), provider, providerName, combined]
+        : [name, normalize(row.model.id), description, provider, providerName, combined]
       let score = 0
       for (const token of tokens) {
         let best = null
@@ -1629,12 +1630,14 @@ window.__ModuleLoader__.load({
       return icon(h('path', { d: 'm6 9 6 6 6-6' }), props)
     }
 
-    function SpeedIcon({ speed }) {
-      return icon(h('path', { d: 'm13 2-9 12h7l-1 8 10-12h-7l1-8Z' }), {
-        width: 14, height: 14, strokeWidth: 1.7,
-        fill: speed === 'ultrafast' ? 'currentColor' : 'none',
-        className: 't3mp-trigger-speed', 'data-t3mp-speed': speed,
-      })
+    function CopyIcon() {
+      return icon([h('rect', { key: 1, x: 8, y: 8, width: 13, height: 13, rx: 3 }),
+        h('path', { key: 2, d: 'M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2' })], { strokeWidth: 1.7 })
+    }
+
+    function AllIcon() {
+      return icon([3, 14].flatMap(x => [3, 14].map(y =>
+        h('rect', { key: `${x}-${y}`, x, y, width: 7, height: 7, rx: 1.5 }))), { strokeWidth: 1.7 })
     }
 
     function CheckIcon(props) {
@@ -1706,10 +1709,78 @@ window.__ModuleLoader__.load({
 
     // ------------------------------------------------------------------- view
 
-    const PANEL_WIDTH = 360
-    const PANEL_MAX_HEIGHT = 346
-    const PANEL_COMPACT_HEIGHT = 294 // Search, two model rows and the compact controls.
+    const PANEL_WIDTH = 320
     const PANEL_MARGIN = 12
+
+    // Persist only deliberate filter changes. Never cache remote model labels,
+    // control data or permissions here. A composer can also run without storage.
+    const FILTER_KEY = 'dsh.t3-model-picker.providers.v1'
+    function readFilters() {
+      try {
+        const entries = JSON.parse(window.localStorage.getItem(FILTER_KEY))
+        if (Array.isArray(entries)) return new Map(entries.filter(pair => Array.isArray(pair)
+          && typeof pair[0] === 'string' && Array.isArray(pair[1]) && pair[1].every(id => typeof id === 'string')))
+      } catch { /* browser storage may be unavailable */ }
+      return new Map()
+    }
+
+    function rememberFilter(scope, order) {
+      const filters = readFilters()
+      filters.delete(scope)
+      filters.set(scope, order)
+      try { window.localStorage.setItem(FILTER_KEY, JSON.stringify([...filters].slice(-64))) } catch { /* keep in memory */ }
+    }
+
+    function compactTokens(tokens) {
+      if (!validTokens(tokens)) return ''
+      if (tokens % 1000000 === 0) return `${tokens / 1000000}M`
+      return tokens % 1000 === 0 ? `${tokens / 1000}K` : String(tokens)
+    }
+
+    async function copyModelId(id, panel) {
+      if (typeof id !== 'string' || !id) return false
+      try {
+        await navigator.clipboard.writeText(id)
+        return true
+      } catch {
+        // HTTP pages may not expose navigator.clipboard. Preserve the user's
+        // selection and the search caret while using the legacy copy command.
+        const active = document.activeElement
+        const input = document.createElement('textarea')
+        input.value = id
+        input.readOnly = true
+        input.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0'
+        panel.appendChild(input)
+        try {
+          input.select()
+          return document.execCommand('copy')
+        } catch { return false } finally {
+          input.remove()
+          active?.focus({ preventScroll: true })
+        }
+      }
+    }
+
+    // Scope the dock targets to this particular InputBar. A session may also
+    // be open in a second view, so sessionId alone cannot identify a target.
+    let dockContext
+    function getDockContext() {
+      return dockContext ??= React.createContext(null)
+    }
+    function ComposerScope({ children }) {
+      const [speed, setSpeed] = useState(null)
+      const [contextWindow, setWindow] = useState(null)
+      const value = useMemo(() => ({ speed, contextWindow, setSpeed, setWindow }), [speed, contextWindow])
+      return h(getDockContext().Provider, { value }, children)
+    }
+    function SpeedDock() {
+      const dock = React.useContext(getDockContext())
+      return dock && h('span', { ref: dock.setSpeed, className: 't3mp-dock' })
+    }
+    function WindowDock() {
+      const dock = React.useContext(getDockContext())
+      return dock && h('span', { ref: dock.setWindow, className: 't3mp-dock t3mp-dock-window' })
+    }
 
     const EMPTY_AVAILABILITY = { status: 'idle', providers: EMPTY_LIST }
     const NO_PROFILE_FAVORITES = createPickerStore(undefined)
@@ -1932,7 +2003,17 @@ window.__ModuleLoader__.load({
 
       const [open, setOpen] = useState(false)
       const [guardedBinding, setGuardedBinding] = useState(null)
-      const [chosenPane, setPane] = useState(null)
+      const dock = React.useContext(getDockContext())
+      const [menu, setMenu] = useState('models')
+      const [showKeys, setShowKeys] = useState(false)
+      const [keyboard, setKeyboard] = useState(false)
+      const [copyStatus, setCopyStatus] = useState(null)
+      const touch = useRef(null)
+      const scope = JSON.stringify([draftMode ? 'draft' : 'session', sessionId, composerId])
+      const [filter, setFilter] = useState(() => ({ scope, order: readFilters().get(scope) ?? [] }))
+      const [visit, setVisit] = useState(null)
+      const [history, setHistory] = useState({ scope, keys: [] })
+      const [favoriteOrder, setFavoriteOrder] = useState(null)
       const [query, setQuery] = useState('')
       const [highlight, setHighlight] = useState(0)
       const [menuPos, setMenuPos] = useState(null)
@@ -1940,6 +2021,10 @@ window.__ModuleLoader__.load({
 
       const rootRef = useRef(null)
       const triggerRef = useRef(null)
+      const effortRef = useRef(null)
+      const speedRef = useRef(null)
+      const windowRef = useRef(null)
+      const activeTrigger = { models: triggerRef, effort: effortRef, speed: speedRef, contextWindow: windowRef }[menu]
       const panelRef = useRef(null)
       const searchRef = useRef(null)
       const railRef = useRef(null)
@@ -1993,28 +2078,47 @@ window.__ModuleLoader__.load({
       const reasoning = current === null ? undefined
         : rowByKey.get(`${current.provider}\u0000${current.model}`)?.model.reasoning
 
-      /** The provider list the rail renders, in catalog order. */
-      const providers = useMemo(
-        () => groups.map(group => ({ id: group.id, name: showProviderIds ? group.id : displayProviderName(group.name) })),
-        [groups, showProviderIds],
-      )
-
-      const initialPane = allRows.some(row => row.favorite) ? 'favorites'
-        : currentRow?.provider ?? groups[0]?.id ?? 'favorites'
-      const pane = chosenPane ?? initialPane
+      // Record only committed selections. An optimistic switch or an effort
+      // edit must not evict the last successfully used model.
+      const currentKey = current && `${current.provider}\u0000${current.model}`
+      useEffect(() => {
+        if (!currentKey || pendingTarget || !rowByKey.has(currentKey)) return
+        setHistory(previous => {
+          const keys = previous.scope === scope ? previous.keys : EMPTY_LIST
+          if (keys[0] === currentKey) return previous
+          return { scope, keys: [currentKey, ...keys.filter(key => key !== currentKey)].slice(0, 2) }
+        })
+      }, [scope, currentKey, rowByKey, pendingTarget])
+      useLayoutEffect(() => {
+        if (filter.scope !== scope) {
+          setFilter({ scope, order: readFilters().get(scope) ?? [] })
+          setVisit(null)
+          setFavoriteOrder(null)
+        }
+      }, [scope, filter.scope])
+      const recent = history.scope === scope ? history.keys : EMPTY_LIST
+      const preferred = filter.scope === scope ? filter.order : EMPTY_LIST
+      const order = visit ?? preferred
+      const providers = useMemo(() => {
+        const rank = id => order.includes(id) ? order.indexOf(id) : order.length
+        return groups.filter(group => group.models.length).map(group => ({
+          id: group.id, name: showProviderIds ? group.id : displayProviderName(group.name),
+        })).sort((a, b) => rank(a.id) - rank(b.id))
+      }, [groups, order, showProviderIds])
+      const pane = preferred[0] && providers.some(p => p.id === preferred[0])
+        && (!routableKnown || routableSet.has(preferred[0])) ? preferred[0] : ''
       const searching = normalize(query).length > 0
 
-      // Keep the popup anchored while typing, even as the number of search results changes.
+      // Keep a clicked star under the pointer until the next open. Initial
+      // asynchronous favorite reads still take effect as soon as they arrive.
       const paneRows = useMemo(() => {
-        if (pane === 'favorites') {
-          return allRows
-            .filter(row => row.favorite)
-            .sort((left, right) => (left.groupIndex - right.groupIndex) || (left.modelIndex - right.modelIndex))
+        const rank = row => {
+          const index = recent.indexOf(row.key)
+          if (index !== -1) return index
+          return (favoriteOrder?.has(row.key) ?? row.favorite) ? 2 : 3
         }
-        return allRows
-          .filter(row => row.provider === pane)
-          .sort((left, right) => (Number(right.favorite) - Number(left.favorite)) || (left.modelIndex - right.modelIndex))
-      }, [allRows, pane])
+        return allRows.filter(row => !pane || row.provider === pane).sort((a, b) => rank(a) - rank(b))
+      }, [allRows, pane, recent, favoriteOrder])
 
       /** The visible order is shared by rendering, keyboard navigation, and jump shortcuts. */
       const visibleRows = useMemo(() => {
@@ -2165,7 +2269,7 @@ window.__ModuleLoader__.load({
           speed: speed?.options.map(value => ({ value, label: t(`speed.${value}`) })) ?? [],
           contextWindow: contextWindow?.options.map(value => ({
             value,
-            label: value % 1000 === 0 ? t('contextWindow.short', { count: value / 1000 }) : String(value),
+            label: compactTokens(value),
             ariaLabel: t('contextWindow.tokens', { count: value }),
           })) ?? [],
         }
@@ -2266,11 +2370,15 @@ window.__ModuleLoader__.load({
         if (cancel) draftRef.current = null
         else saveDraft()
         setOpen(false)
-        setPane(null)
+        setShowKeys(false)
+        setKeyboard(false)
+        setVisit(null)
+        setFavoriteOrder(null)
+        setCopyStatus(null)
         setQuery('')
         setHighlight(0)
-        if (restoreFocus === true) queueMicrotask(() => { triggerRef.current?.focus() })
-      }, [saveDraft])
+        if (restoreFocus === true) queueMicrotask(() => { (activeTrigger.current ?? triggerRef.current)?.focus() })
+      }, [saveDraft, activeTrigger])
 
       useLayoutEffect(() => {
         closeRef.current = close
@@ -2309,22 +2417,22 @@ window.__ModuleLoader__.load({
         return () => { window.clearInterval(timer) }
       }, [entry, pendingWindowId, running, controlOperations])
 
-      const show = useCallback(() => {
+      const show = useCallback((target = 'models') => {
         if (!available || locked || !isRendered(rootRef.current)) return false
+        setMenu(target)
         if (openRef.current) {
-          searchRef.current?.focus({ preventScroll: true })
+          if (target === 'models') searchRef.current?.focus({ preventScroll: true })
           return true
         }
         openRef.current = true
-        triggerRef.current?.focus()
-        setPane(controlOperations === undefined ? null : initialPane)
+        setVisit(preferred)
         setQuery('')
         setHighlight(0)
         setOpen(true)
         reload()
         if (entry !== null) controlOperations.load(entry)
         return true
-      }, [available, controlOperations, entry, initialPane, locked, reload])
+      }, [available, controlOperations, entry, preferred, locked, reload])
 
       useImperativeHandle(openerRef, () => show, [show])
       const showRef = useRef(show)
@@ -2339,6 +2447,11 @@ window.__ModuleLoader__.load({
         if (openRef.current) close(true)
         else show()
       }, [close, show])
+
+      const openMenu = (target) => {
+        if (openRef.current && target === menu) close(true)
+        else show(target)
+      }
 
       const edit = (field, value, restoring = false) => {
         if (!openRef.current || entry === null || disabledReason(field === 'reasoningEffort' ? 'effort' : field)) return
@@ -2366,6 +2479,36 @@ window.__ModuleLoader__.load({
       const reportFailure = useCallback((text) => {
         setToast({ seq: ++toastSeq.current, text })
       }, [])
+
+      const copy = useCallback(async (row) => {
+        const card = panelRef.current
+        if (!card) return
+        const ok = await copyModelId(row.model.id, card)
+        if (card === panelRef.current) setCopyStatus({ text: t(ok ? 'model.copied' : 'model.copyFailed') })
+      }, [t])
+      useEffect(() => {
+        if (!copyStatus) return
+        const timer = window.setTimeout(() => setCopyStatus(null), 1600)
+        return () => window.clearTimeout(timer)
+      }, [copyStatus])
+
+      // A touch press uses the same copy path and consumes its following tap.
+      // Scroll gestures cancel before the timeout, including on WebKit.
+      const cancelPress = useCallback(() => {
+        window.clearTimeout(touch.current?.timer)
+        touch.current = null
+      }, [])
+      useLayoutEffect(() => cancelPress, [cancelPress, menu, open, scope, query, pane])
+      const startPress = (event, row) => {
+        cancelPress()
+        if (event.pointerType !== 'touch' || !event.isPrimary) return
+        const press = { x: event.clientX, y: event.clientY, key: row.key, copied: false }
+        touch.current = press
+        press.timer = window.setTimeout(() => {
+          press.copied = true
+          void copy(row)
+        }, 550)
+      }
 
       const teamLocked = locked || controlsBusy || teamPending || pending.length > 0 || modelSelection === undefined
       const confirmDisable = disableRequest?.sessionId === sessionId
@@ -2442,17 +2585,20 @@ window.__ModuleLoader__.load({
         controlOperations.switchModel(binding, directory, selection, select, () => getBinding() === binding)
       }, [applyRemoteSelection, applySelection, binding, busy, close, controlOperations, directory, displaySelection, draftMode, getBinding, locked, saveDraft, select])
 
-      // Focus the search field whenever the card opens, mirroring T3.
+      // The panel and all four buttons share one draft. Moving to another
+      // button must neither save nor cancel an in-progress change.
       useLayoutEffect(() => {
         if (!open) return
-        searchRef.current?.focus({ preventScroll: true })
+        const focus = () => {
+          const target = searchRef.current ?? panelRef.current?.querySelector('[data-t3mp-control]') ?? panelRef.current
+          target?.focus({ preventScroll: true })
+        }
+        focus()
         const frame = window.requestAnimationFrame(() => {
-          if (panelRef.current?.contains(document.activeElement) !== true) {
-            searchRef.current?.focus({ preventScroll: true })
-          }
+          if (!panelRef.current?.contains(document.activeElement)) focus()
         })
         return () => { window.cancelAnimationFrame(frame) }
-      }, [open])
+      }, [open, menu])
 
       // Highlight always names a live row of the shown pane.
       useEffect(() => {
@@ -2465,15 +2611,16 @@ window.__ModuleLoader__.load({
       }, [highlight, visibleRows.length])
 
       useEffect(() => {
-        if (!open) return
+        if (!open || menu !== 'models' || !keyboard) return
         rowRefs.current[highlight]?.scrollIntoView({ block: 'nearest' })
-      }, [highlight, open])
+      }, [highlight, open, menu, keyboard])
 
       // Outside press closes the card.
       useEffect(() => {
         if (!open) return
         const onPointerDown = (event) => {
           if (rootRef.current?.contains(event.target) === true) return
+          if (speedRef.current?.contains(event.target) || windowRef.current?.contains(event.target)) return
           if (panelRef.current?.contains(event.target) === true) return
           close(false)
         }
@@ -2492,6 +2639,15 @@ window.__ModuleLoader__.load({
             close(true, true)
             return
           }
+          if (menu !== 'models') return
+          if (event.key === (isCommandPlatform() ? 'Meta' : 'Control')) setShowKeys(true)
+          if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.code === 'KeyC') {
+            event.preventDefault()
+            event.stopPropagation()
+            const row = visibleRows[highlight]
+            if (row) void copy(row)
+            return
+          }
           if (locked || busy) return
           const index = jumpIndexFromEvent(event)
           if (index === null) return
@@ -2501,9 +2657,17 @@ window.__ModuleLoader__.load({
           event.stopPropagation()
           chooseModel(row)
         }
+        const resetKeys = () => setShowKeys(false)
+        const onKeyUp = event => { if (event.key === 'Meta' || event.key === 'Control') resetKeys() }
         window.addEventListener('keydown', onKeyDown, true)
-        return () => { window.removeEventListener('keydown', onKeyDown, true) }
-      }, [chooseModel, close, locked, busy, provider, open, visibleRows])
+        window.addEventListener('keyup', onKeyUp, true)
+        window.addEventListener('blur', resetKeys)
+        return () => {
+          window.removeEventListener('keydown', onKeyDown, true)
+          window.removeEventListener('keyup', onKeyUp, true)
+          window.removeEventListener('blur', resetKeys)
+        }
+      }, [chooseModel, close, locked, busy, provider, open, visibleRows, menu, highlight, copy])
 
       // Lend this seat to the document-wide toggle chord. The handle reads the
       // live DOM and the current props, so it is never stale between the
@@ -2516,6 +2680,7 @@ window.__ModuleLoader__.load({
             const focused = document.activeElement
             const root = rootRef.current
             return panelRef.current?.contains(focused) === true || root?.contains(focused) === true ||
+              speedRef.current?.contains(focused) || windowRef.current?.contains(focused) ||
               root?.closest('[data-composer-card], [data-zen-remote="new-conversation"]')?.contains(focused) === true
           },
           toggle,
@@ -2525,53 +2690,54 @@ window.__ModuleLoader__.load({
       }, [available, locked, toggle])
 
       const hasTeam = showTeam && teamMode !== undefined && setTeamEnabled !== undefined
-      const panelHeight = !hasTeam && paneRows.length <= 2 ? PANEL_COMPACT_HEIGHT : PANEL_MAX_HEIGHT
-      // Portaled placement above the trigger, right edges aligned.
+      // Align above the active button, including buttons portaled into the
+      // dock. Let short results shrink and remeasure after async data arrives.
       useLayoutEffect(() => {
         if (!open) { setMenuPos(null); return }
         const place = () => {
-          const rect = triggerRef.current?.getBoundingClientRect()
+          const rect = (activeTrigger.current ?? triggerRef.current)?.getBoundingClientRect()
           if (rect === undefined) return
           const width = panelRef.current?.offsetWidth ?? PANEL_WIDTH
           const above = rect.top - 8 - PANEL_MARGIN
           const below = window.innerHeight - rect.bottom - 8 - PANEL_MARGIN
-          const fitsAbove = above >= Math.min(panelHeight, 160) || above >= below
-          const height = Math.max(1, Math.min(panelHeight, fitsAbove ? above : below))
-          const left = Math.min(Math.max(rect.right - width, PANEL_MARGIN), window.innerWidth - width - PANEL_MARGIN)
-          const top = fitsAbove ? Math.max(PANEL_MARGIN, rect.top - 8 - height) : rect.bottom + 8
-          setMenuPos(previous => previous?.left === left && previous?.top === top && previous?.height === height
-            ? previous : { left, top, height })
+          const fitsAbove = above >= Math.min(panelRef.current?.offsetHeight ?? 360, 360) || above >= below
+          const maxHeight = Math.max(1, fitsAbove ? above : below)
+          const left = Math.max(PANEL_MARGIN, Math.min(rect.right - width, window.innerWidth - width - PANEL_MARGIN))
+          const top = fitsAbove ? undefined : rect.bottom + 8
+          const bottom = fitsAbove ? window.innerHeight - rect.top + 8 : undefined
+          setMenuPos(previous => previous?.left === left && previous.top === top && previous.bottom === bottom && previous.maxHeight === maxHeight
+            ? previous : { left, top, bottom, maxHeight })
         }
         place()
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null
+        if (panelRef.current) observer?.observe(panelRef.current)
+        if (activeTrigger.current) observer?.observe(activeTrigger.current)
         window.addEventListener('scroll', place, true)
         window.addEventListener('resize', place)
         return () => {
+          observer?.disconnect()
           window.removeEventListener('scroll', place, true)
           window.removeEventListener('resize', place)
         }
-      }, [open, panelHeight])
+      }, [open, activeTrigger, dock])
 
       if (!available) return null
 
       const moveHighlight = (delta) => {
         const count = visibleRows.length
         if (count === 0) return
+        setKeyboard(true)
         setHighlight((previous) => (previous + delta + count) % count)
       }
 
       const onPanelKeyDown = (event) => {
+        if (menu !== 'models' || event.nativeEvent.isComposing) return
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           const active = document.activeElement
-          if (active instanceof HTMLButtonElement && active.dataset.t3mpRow !== undefined) {
-            const index = rowRefs.current.indexOf(active)
-            if (index !== -1) {
-              event.preventDefault()
-              moveHighlight(event.key === 'ArrowDown' ? 1 : -1)
-              return
-            }
-          }
-          if (active instanceof HTMLButtonElement && active.dataset.t3mpRail !== undefined) return
+          if (active !== searchRef.current && !rowRefs.current.includes(active)) return
           event.preventDefault()
+          // Keep Enter and Alt+C on the same row when navigation started on a button.
+          searchRef.current?.focus({ preventScroll: true })
           moveHighlight(event.key === 'ArrowDown' ? 1 : -1)
           return
         }
@@ -2585,28 +2751,44 @@ window.__ModuleLoader__.load({
       }
 
       const railSelect = (id) => {
-        setPane(id)
+        const selected = id === pane ? '' : id
+        const order = [selected, ...preferred.filter(item => item && item !== selected)].slice(0, 16)
+        setFilter({ scope, order })
+        rememberFilter(scope, order)
+        setKeyboard(false)
         setQuery('')
         setHighlight(0)
+        if (panelRef.current) panelRef.current.querySelector('.t3mp-list').scrollTop = 0
         searchRef.current?.focus({ preventScroll: true })
       }
 
       const onRailKeyDown = (event) => {
-        if (event.key === 'ArrowRight') {
-          event.preventDefault()
-          searchRef.current?.focus({ preventScroll: true })
-        }
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+        event.preventDefault()
+        const buttons = [...event.currentTarget.querySelectorAll('button:not(:disabled)')]
+        const index = buttons.indexOf(event.target) + (event.key === 'ArrowLeft' ? -1 : 1)
+        const next = buttons[index] ?? searchRef.current
+        next?.focus({ preventScroll: true })
+        if (buttons[index]) next.scrollIntoView({ block: 'nearest', inline: 'nearest' })
       }
 
       const onSearchKeyDown = (event) => {
-        if (event.key === 'ArrowRight' && query.length === 0 && !searching) {
+        if (event.nativeEvent.isComposing) return
+        if (event.altKey && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
           event.preventDefault()
-          railRef.current?.querySelector('button')?.focus()
+          const ids = [...providers.filter(p => !routableKnown || routableSet.has(p.id)).map(p => p.id), '']
+          railSelect(ids[(ids.indexOf(pane) + (event.key === 'ArrowLeft' ? -1 : 1) + ids.length) % ids.length])
           return
         }
-        if (event.key === 'Tab' && event.shiftKey && !searching) {
+        if (event.key === 'ArrowRight' && query.length === 0 && !searching) {
           event.preventDefault()
-          railRef.current?.querySelector('button')?.focus()
+          railRef.current?.querySelector('button:not(:disabled)')?.focus()
+          return
+        }
+        const target = event.shiftKey ? windowRef.current : effortRef.current
+        if (event.key === 'Tab' && target && !target.disabled && !searching) {
+          event.preventDefault()
+          show(event.shiftKey ? 'contextWindow' : 'effort')
         }
       }
 
@@ -2624,50 +2806,60 @@ window.__ModuleLoader__.load({
         const label = jumpLabels.get(row.key)
         const disabled = locked || (busy && !isSelected)
           || (row.unavailable && provider !== row.provider && !isSelected)
-        return h('button', {
+        const capacity = compactTokens(isSelected && windowLabel ? shownWindow : row.model.contextWindow)
+        const isRecent = recent.includes(row.key)
+        const copyLabel = t('model.copy', { id: row.model.id })
+        const title = `${row.model.name} · ${row.providerName} · ${row.model.id}`
+        return h('div', {
           key: row.key,
-          ref: (node) => { rowRefs.current[index] = node },
-          type: 'button',
-          role: 'menuitemradio',
-          'aria-checked': isSelected,
-          'aria-disabled': disabled || undefined,
-          'data-t3mp-row': '',
-          className: [
-            't3mp-row',
-            isSelected && 't3mp-row-selected',
-            highlight === index && 't3mp-row-active',
-            disabled && 't3mp-row-disabled',
-          ].filter(Boolean).join(' '),
-          disabled,
-          onMouseEnter: () => { setHighlight(index) },
-          onMouseDown: (event) => { event.preventDefault() },
-          onClick: () => { chooseModel(row) },
+          className: ['t3mp-row', isSelected && 't3mp-row-selected',
+            keyboard && highlight === index && 't3mp-row-active', disabled && 't3mp-row-disabled'].filter(Boolean).join(' '),
+          onMouseMove: () => { setKeyboard(false); setHighlight(index) },
+          onMouseDown: event => event.preventDefault(),
         },
-          h('span', { className: 't3mp-row-title' },
+          h('button', {
+            ref: node => { rowRefs.current[index] = node },
+            type: 'button', className: 't3mp-pick', 'data-t3mp-row': '', disabled, title,
+            'aria-pressed': isSelected, 'aria-keyshortcuts': 'Alt+C',
+            onFocus: () => { setHighlight(index); setKeyboard(true) },
+            onPointerDown: event => startPress(event, row),
+            onPointerMove: event => {
+              const press = touch.current
+              if (press && !press.copied && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) cancelPress()
+            },
+            onPointerUp: () => { if (!touch.current?.copied) cancelPress() },
+            onPointerCancel: cancelPress,
+            onContextMenu: event => { if (touch.current) event.preventDefault() },
+            onClick: event => {
+              const skip = event.detail > 0 && touch.current?.copied && touch.current.key === row.key
+              cancelPress()
+              if (!skip) chooseModel(row)
+            },
+          },
+            h('span', { className: 't3mp-row-provider', role: 'img', 'aria-label': row.providerName, title: row.providerName },
+              h(ProviderLogo, { providerId: row.provider, className: 't3mp-row-provider-glyph' })),
             h('span', { className: 't3mp-row-name' }, row.model.name),
-            searching || pane === 'favorites' ? h('span', {
-              className: 't3mp-row-provider', role: 'img', 'aria-label': row.providerName, title: row.providerName,
-            }, h(ProviderLogo, { providerId: row.provider, className: 't3mp-row-provider-glyph' })) : null,
             row.unavailable ? h('span', { className: 't3mp-badge' }, t('badge.unavailable')) : null,
+            h('span', { className: 't3mp-check-cell' }, isSelected ? h(CheckIcon, { className: 't3mp-check' }) : null),
+            h('span', { className: 't3mp-capacity' }, capacity),
+            label !== undefined && h('kbd', { className: 't3mp-kbd', title: t('shortcut.aria', { label }) }, label),
           ),
-          h('span', { className: 't3mp-row-end' },
-            isSelected ? h(CheckIcon, { className: 't3mp-check' }) : null,
-            label !== undefined ? h('kbd', { className: 't3mp-kbd', title: t('shortcut.aria', { label }) }, label) : null,
-            h('span', {
-              role: 'button',
-              tabIndex: -1,
-              className: isFavorite ? 't3mp-star t3mp-star-on' : 't3mp-star',
-              'aria-label': starLabel,
-              'aria-disabled': starDisabled || undefined,
-              'aria-pressed': isFavorite,
-              title: starLabel,
-              onMouseDown: (event) => { event.preventDefault(); event.stopPropagation() },
-              onClick: (event) => {
-                event.stopPropagation()
-                if (!starDisabled) toggleFavorite(row.provider, row.model.id, !isFavorite)
-              },
-            }, h(StarIcon, { filled: isFavorite, className: 't3mp-star-icon' })),
-          ),
+          h('button', {
+            type: 'button', disabled: starDisabled,
+            className: `t3mp-star${isFavorite ? ' t3mp-star-on' : ''}${isRecent ? ' t3mp-recent' : ''}`,
+            'aria-label': `${starLabel} · ${row.model.name}`, 'aria-pressed': isFavorite,
+            title: isRecent ? `${t('model.recent')} · ${starLabel}` : starLabel,
+            onClick: () => {
+              if (!favoriteOrder) setFavoriteOrder(new Set(allRows.filter(item => item.favorite).map(item => item.key)))
+              toggleFavorite(row.provider, row.model.id, !isFavorite)
+            },
+          },
+            isRecent && icon(h('path', { d: 'M3 5v6h6M3 11a9 9 0 1 1 2 7M12 7v5l3 2' }), { className: 't3mp-clock' }),
+            h(StarIcon, { filled: isFavorite, className: 't3mp-star-icon' })),
+          h('button', {
+            type: 'button', className: 't3mp-copy', tabIndex: -1, title: copyLabel, 'aria-label': copyLabel,
+            onClick: () => { void copy(row) },
+          }, h(CopyIcon)),
         )
       }
 
@@ -2678,28 +2870,18 @@ window.__ModuleLoader__.load({
         className: 't3mp-rail',
         role: 'toolbar',
         'aria-label': t('rail.aria'),
-        'aria-orientation': 'vertical',
+        'aria-orientation': 'horizontal',
         onKeyDown: onRailKeyDown,
       },
         h('div', { className: 't3mp-rail-inner' },
-          h('button', {
-            type: 'button',
-            'data-t3mp-rail': 'favorites',
-            className: pane === 'favorites' ? 't3mp-rail-button t3mp-rail-on' : 't3mp-rail-button',
-            'aria-pressed': pane === 'favorites',
-            'aria-label': t('rail.favorites'),
-            title: t('rail.favorites'),
-            onMouseDown: (event) => { event.preventDefault() },
-            onClick: () => { railSelect('favorites') },
-          }, h(StarIcon, { filled: true, className: 't3mp-rail-icon' })),
-          h('div', { className: 't3mp-rail-divider' }),
           providers.map(provider => h('button', {
             key: provider.id,
             type: 'button',
             'data-t3mp-rail': provider.id,
-            className: pane === provider.id ? 't3mp-rail-button t3mp-rail-on' : 't3mp-rail-button',
+            className: 't3mp-rail-button',
             'aria-pressed': pane === provider.id,
             'aria-label': provider.name,
+            disabled: routableKnown && !routableSet.has(provider.id),
             title: routableKnown && !routableSet.has(provider.id)
               ? `${provider.name} — ${t('badge.unavailable')}`
               : provider.name,
@@ -2707,6 +2889,11 @@ window.__ModuleLoader__.load({
             onClick: () => { railSelect(provider.id) },
           }, h(ProviderLogo, { providerId: provider.id, className: 't3mp-rail-glyph' }))),
         ),
+        h('button', {
+          type: 'button', className: 't3mp-rail-button', 'data-t3mp-rail': '',
+          'aria-pressed': !pane, 'aria-label': t('rail.all'), title: t('rail.all'),
+          onMouseDown: event => event.preventDefault(), onClick: () => railSelect(''),
+        }, h(AllIcon)),
       )
 
       const header = h('div', { className: 't3mp-search' },
@@ -2721,10 +2908,14 @@ window.__ModuleLoader__.load({
             'aria-label': t('search.placeholder'),
             autoComplete: 'off',
             spellCheck: false,
-            onChange: (event) => { setQuery(event.target.value) },
+            onChange: (event) => { setKeyboard(!!event.target.value); setQuery(event.target.value) },
             onKeyDown: onSearchKeyDown,
             onMouseDown: (event) => { event.stopPropagation() },
           }),
+          rail ?? h('button', {
+            type: 'button', className: 't3mp-rail-button', 'aria-label': t('search.clear'),
+            onClick: () => { setQuery(''); setKeyboard(false); searchRef.current?.focus() },
+          }, icon(h('path', { d: 'm6 6 12 12M18 6 6 18' }))),
         ),
       )
 
@@ -2759,7 +2950,7 @@ window.__ModuleLoader__.load({
         contextWindow: editedValues.contextWindow,
       }
       const keepControls = (nativeRemoteEffort || child) && pendingTarget?.provider === provider && pendingTarget?.model === model
-      const visibleControls = Object.entries(options).filter(([field, choices]) => choices.length > (field === 'effort' ? 0 : 1))
+      const visibleControls = Object.entries(options).filter(([field, choices]) => field === menu && choices.length > (field === 'effort' ? 0 : 1))
       const reasons = new Set()
       const controlRows = visibleControls.map(([field, choices]) => {
         const useNativeEffort = field === 'effort' && (draftMode || nativeRemoteEffort || child)
@@ -2824,41 +3015,56 @@ window.__ModuleLoader__.load({
         }, t('action.discardControls')),
       )
 
-      const panel = h('div', {
+      const modelsOpen = menu === 'models'
+      const panel = open && h('div', {
         ref: panelRef,
         className: 't3mp-panel',
+        tabIndex: -1,
+        'data-menu': menu,
+        'data-show-keys': showKeys || undefined,
         style: menuPos ?? { visibility: 'hidden', left: 0, top: 0 },
         role: 'dialog',
-        'aria-label': t('panel.aria'),
+        'aria-label': t(modelsOpen ? 'panel.aria' : `${menu}.row`),
         onKeyDown: onPanelKeyDown,
       },
-        rail,
-        h('div', { className: rail === null ? 't3mp-main t3mp-main-full' : 't3mp-main' },
-          header,
+        h('div', { className: 't3mp-main' },
+          modelsOpen && header,
           statusNodes,
-          h('div', { className: 't3mp-list scrollable' }, visibleRows.map(renderModelRow)),
-          empty ? h('div', { className: 't3mp-empty' }, t('empty.models')) : null,
+          modelsOpen && h('div', { className: 't3mp-list scrollable' }, visibleRows.map(renderModelRow)),
+          modelsOpen && empty ? h('div', { className: 't3mp-empty' }, t('empty.models')) : null,
+          busy && !keepControls ? null : controlRows,
+          !modelsOpen && !busy && !controlRows.length && !controlsFeedback
+            ? h('div', { className: 't3mp-status', role: 'status' }, t('status.controlsUnavailable')) : null,
           controlsFeedback,
           busy ? null : saveFeedback,
-          busy && !keepControls ? null : controlRows,
-          open && hasTeam
-            ? h('section', { className: 't3mp-team', 'aria-label': t('team.settings') },
-              h('label', { className: 't3mp-team-row' },
-                t('team.label'),
-                h('input', {
-                  className: 't3mp-team-switch', type: 'checkbox', role: 'switch',
+          modelsOpen && h('div', { className: 't3mp-footer' },
+            h('span', { role: 'status' }, copyStatus?.text ?? t('group.models', { count: visibleRows.length }),
+              !copyStatus && h('span', { className: 't3mp-touch-hint' }, ` · ${t('model.touchCopy')}`)),
+            hasTeam && h('section', { className: 't3mp-team', 'aria-label': t('team.settings') },
+              h('label', { className: 't3mp-team-row', title: t('team.description') }, t('team.label'),
+                h('input', { className: 't3mp-team-switch', type: 'checkbox', role: 'switch',
                   checked: teamMode.enabled, disabled: teamLocked, 'aria-describedby': teamDescriptionId,
-                  onChange: (event) => { void selectTeam(event.target.checked) },
-                }),
-              ),
-              h('details', { className: 't3mp-team-details' },
-                h('summary', {}, t('team.settings')),
-                h('p', { id: teamDescriptionId }, t('team.description')),
-              ),
-            )
-            : null,
+                  onChange: event => selectTeam(event.target.checked),
+                })),
+              h('span', { hidden: true, id: teamDescriptionId }, t('team.description')),
+            )),
         ),
       )
+
+      const controlTrigger = (field, ref, label, className, extra = {}) => {
+        const choices = options[field]
+        const canOpen = choices.length > (field === 'effort' ? 0 : 1)
+        if (label === undefined && (!canOpen || (busy && !keepControls))) return null
+        const expanded = open && menu === field
+        const title = [t(`${field}.row`), label].filter(Boolean).join(' · ')
+        const button = h('button', {
+          type: 'button', className: `t3mp-control-trigger ${className}`, ref,
+          'aria-label': title, title, 'aria-expanded': expanded, 'aria-haspopup': 'dialog',
+          disabled: locked || !canOpen, ...extra, onClick: () => openMenu(field),
+        }, field === 'effort' ? h('span', { className: 't3mp-trigger-effort' }, label ?? t('effort.row')) : label ?? t(`${field}.row`),
+        h(ChevronDownIcon, { className: expanded ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }))
+        return dock?.[field] && !draftMode ? ReactDOM.createPortal(button, dock[field]) : button
+      }
 
       return h(React.Fragment, null, h('div', {
         ref: rootRef,
@@ -2873,28 +3079,26 @@ window.__ModuleLoader__.load({
           className: 't3mp-trigger',
           'aria-label': [triggerAria, ...controlLabels, triggerProviderName].filter(Boolean).join(' · '),
           'aria-haspopup': 'dialog',
-          'aria-expanded': open,
+          'aria-expanded': open && modelsOpen,
           title: [triggerLabel, ...controlLabels, triggerProviderName, locked ? t('status.controlsUnavailable') : toggleLabel()].filter(Boolean).join(' · '),
           disabled: locked,
-          onClick: toggle,
+          onClick: () => openMenu('models'),
         },
           triggerSelection !== null
             ? h(ProviderLogo, { providerId: triggerSelection.provider, className: 't3mp-trigger-glyph' })
             : h(ChevronDownIcon, { className: 't3mp-trigger-fallback' }),
           h('span', { className: 't3mp-trigger-label' }, modelLabel),
-          triggerEffort === undefined
-            ? null
-            : h('span', { className: 't3mp-trigger-effort' }, triggerEffort),
           triggerUnavailable
             ? h('span', { className: 't3mp-badge' }, t('badge.unavailable'))
             : null,
-          windowLabel === undefined ? null : h('span', {
-            className: 't3mp-trigger-window', 'data-t3mp-window': shownWindow, 'aria-hidden': true,
-          }, shownWindow % 1000 === 0 ? t('contextWindow.short', { count: shownWindow / 1000 }) : String(shownWindow)),
-          speedLabel === undefined || shownSpeed === 'standard' ? null : h(SpeedIcon, { speed: shownSpeed }),
           controlsError && h('span', { 'data-t3mp-controls-error': '', title: controlsError, 'aria-hidden': true }, '!'),
-          h(ChevronDownIcon, { className: open ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }),
+          h(ChevronDownIcon, { className: open && modelsOpen ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }),
         ),
+        controlTrigger('effort', effortRef, triggerEffort, 't3mp-effort-trigger'),
+        controlTrigger('speed', speedRef, speedLabel, 't3mp-speed-trigger', { 'data-t3mp-speed': speedLabel && shownSpeed }),
+        controlTrigger('contextWindow', windowRef, windowLabel && compactTokens(shownWindow),
+          windowLabel ? 't3mp-window-trigger t3mp-trigger-window' : 't3mp-window-trigger',
+          { 'data-t3mp-window': windowLabel && shownWindow }),
         open ? ReactDOM.createPortal(panel, document.body) : null,
         toast === null ? null : h('div', { key: toast.seq, className: 't3mp-toast', role: 'status' }, toast.text),
       ), confirmDisable ? h(Modal, {
@@ -2921,14 +3125,43 @@ window.__ModuleLoader__.load({
     // ----------------------------------------------------------------- styles
 
     const CSS = `
-.t3mp-root { position: relative; min-width: 0; }
+.t3mp-root { position: relative; display: flex; align-items: center; min-width: 0; gap: 2px; }
+.t3mp-dock { display: inline-flex; align-items: center; flex: none; }
+.t3mp-dock:empty { display: none; }
+/* The native context meter follows the dock slot in the composer's flex row. */
+.t3mp-dock-window { order: 1; }
+.t3mp-dock:not(:empty)::before { content: '·'; color: var(--dsw-alias-label-tertiary); margin-left: -8px; margin-right: 3px; }
+.t3mp-control-trigger {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px; border: 0; min-width: 0;
+  padding: 1px 4px; border-radius: 7px; background: transparent; white-space: nowrap;
+  font-family: inherit; font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
+  line-height: 20px; font-weight: 400; font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-caption)); cursor: pointer;
+}
+.t3mp-control-trigger:disabled { cursor: default; }
+.t3mp-control-trigger:disabled .t3mp-chevron { visibility: hidden; }
+.t3mp-control-trigger .t3mp-chevron { width: 11px; height: 11px; }
+.t3mp-effort-trigger { height: 28px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.t3mp-root .t3mp-control-trigger { flex: none; }
+.t3mp-trigger[aria-expanded=true], .t3mp-control-trigger:is(:enabled:hover, [aria-expanded=true]) {
+  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover);
+}
+.t3mp-control-trigger:focus-visible { outline: 2px solid var(--dsw-alias-link); outline-offset: -2px; }
+@container (max-width: 480px) {
+  .t3mp-control-trigger:not(.t3mp-effort-trigger) { font-size: 11.5px; padding-inline: 1px; }
+  .t3mp-control-trigger { gap: 1px; }
+  .t3mp-root:has(.t3mp-speed-trigger, .t3mp-window-trigger) .t3mp-control-trigger .t3mp-chevron { display: none; }
+}
+@media (max-width: 480px) {
+  .t3mp-dock .t3mp-control-trigger { font-size: 11.5px; padding-inline: 1px; gap: 1px; }
+}
 
 .t3mp-trigger {
   display: flex; align-items: center; gap: 4px; min-width: 0;
-  max-width: 220px; max-width: min(360px, 45cqw); height: 28px; padding: 0 4px 0 8px;
-  border: none; border-radius: 24px; outline: none; background: transparent;
+  max-width: min(360px, 45cqw); height: 28px; padding: 0 4px 0 6px;
+  border: none; border-radius: 8px; outline: none; background: transparent;
   color: var(--dsw-alias-label-secondary);
-  font-size: 13px; line-height: 20px; font-weight: 500; cursor: pointer;
+  font-size: 13px; line-height: 20px; font-weight: 400; cursor: pointer;
 }
 .t3mp-trigger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }
 .t3mp-trigger:focus-visible { box-shadow: 0 0 0 2px var(--dsw-alias-border-l3); }
@@ -2937,16 +3170,11 @@ window.__ModuleLoader__.load({
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   display: var(--dsh-composer-model-text-display, block);
 }
-.t3mp-trigger-effort {
-  flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap;
-}
-.t3mp-trigger-window, .t3mp-trigger-speed { flex: 0 0 auto; }
+.t3mp-trigger-effort { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t3mp-trigger [data-t3mp-controls-error] {
   flex: none; width: 14px; line-height: 14px; text-align: center; font-size: 11px; font-weight: 700;
   color: var(--dsw-alias-state-warn-primary); border: 1px solid currentColor; border-radius: 50%;
 }
-.t3mp-trigger-window { font-variant-numeric: tabular-nums; font-size: 11px; white-space: nowrap; }
 .t3mp-trigger > .t3mp-badge { min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; }
 .t3mp-unsaved { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 8px; font-size: 12px; }
 .t3mp-trigger-glyph, .t3mp-trigger-fallback { flex: 0 0 auto; }
@@ -2962,7 +3190,7 @@ window.__ModuleLoader__.load({
 .t3mp-panel {
   position: fixed; z-index: 1100; display: flex; flex-direction: row;
   width: ${PANEL_WIDTH}px; max-width: calc(100vw - 24px);
-  height: ${PANEL_MAX_HEIGHT}px; max-height: calc(100vh - 24px);
+  max-height: calc(100vh - 24px); box-sizing: border-box;
   overflow: hidden; padding: 0; border: 0; border-radius: 16px;
   background: var(--dsw-specific-menu);
   backdrop-filter: var(--dsw-menu-backdrop-filter);
@@ -2974,42 +3202,35 @@ window.__ModuleLoader__.load({
   font-family: var(--dsw-font-family);
 }
 
-.t3mp-rail { width: 44px; flex: 0 0 44px; overflow: hidden; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 55%, transparent); }
-.t3mp-rail-inner { display: flex; flex-direction: column; gap: 4px; padding: 4px; height: 100%; overflow-y: auto; }
+.t3mp-panel:focus { outline: none; }
+.t3mp-panel button { font-family: inherit; }
+.t3mp-rail { display: flex; flex: none; align-items: center; gap: 2px; min-width: 0; max-width: 52%; padding-left: 6px; border-left: 1px solid var(--dsw-alias-border-l1); }
+.t3mp-rail-inner { display: flex; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
 .t3mp-rail-inner::-webkit-scrollbar { display: none; }
 .t3mp-rail-button {
   position: relative; display: flex; align-items: center; justify-content: center;
-  width: 36px; height: 36px; flex: 0 0 auto; border: none; border-radius: 8px;
+  width: 26px; height: 26px; flex: 0 0 auto; border: none; border-radius: 8px;
   background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; padding: 0;
   transition: background-color 120ms ease;
 }
-.t3mp-rail-button:hover { background: color-mix(in srgb, var(--dsw-specific-menu) 88%, var(--dsw-alias-label-primary)); }
-.t3mp-rail-button:focus-visible { outline: none; background: color-mix(in srgb, var(--dsw-specific-menu) 88%, var(--dsw-alias-label-primary)); }
-.t3mp-rail-on::after {
-  content: ''; position: absolute; right: -4px; top: 50%; width: 3px; height: 20px;
-  transform: translateY(-50%); border-radius: 999px 0 0 999px; background: var(--dsw-alias-brand-primary);
-}
-.t3mp-rail-divider { height: 1px; margin: 0 2px 4px; background: var(--dsw-alias-border-l1); }
-.t3mp-rail-icon { color: var(--dsw-alias-label-primary); }
-
-.t3mp-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1 1 auto; overflow-y: auto; background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 40%, transparent); }
-.t3mp-main-full { border-left: none; }
-.t3mp-rail + .t3mp-main { border-left: 1px solid var(--dsw-alias-border-l1); }
-
-.t3mp-search { padding: 8px 8px 0; flex: 0 0 auto; }
+.t3mp-rail-button:disabled { cursor: default; opacity: .5; }
+.t3mp-rail-button:is(:enabled:hover, [aria-pressed=true]) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
+.t3mp-panel button:focus-visible { outline: 2px solid var(--dsw-alias-link); outline-offset: -2px; }
+.t3mp-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; flex: 1 1 auto; overflow-y: auto; }
+.t3mp-search { padding: 0 11px; flex: 0 0 auto; }
 .t3mp-search-inner {
-  box-sizing: border-box; display: flex; align-items: center; gap: 6px; height: 30px;
-  border-bottom: 1px solid var(--dsw-alias-border-l1); padding-bottom: 10px;
+  box-sizing: border-box; display: flex; align-items: center; gap: 7px; height: 45px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1); padding-left: 2px;
 }
-.t3mp-search-inner:focus-within { border-bottom-color: var(--dsw-alias-border-l3); }
-.t3mp-search-icon { flex: 0 0 auto; color: var(--dsw-alias-label-caption); opacity: 0.7; }
+.t3mp-search-icon { flex: 0 0 auto; color: var(--dsw-alias-label-tertiary); stroke-width: 1.7; }
 .t3mp-search-input {
   flex: 1 1 auto; min-width: 0; border: none; outline: none; background: transparent;
   color: var(--dsw-alias-label-primary); font-size: 13px; line-height: 26px; font-family: inherit; padding: 0;
 }
-.t3mp-search-input::placeholder { color: var(--dsw-alias-label-caption); }
+.t3mp-search-input::placeholder { color: var(--dsw-alias-label-tertiary); }
 
-.t3mp-list { box-sizing: border-box; flex: 1 1 auto; min-height: 56px; overflow-y: auto; overscroll-behavior: contain; padding: 6px 2px 6px 8px; }
+.t3mp-list { box-sizing: border-box; flex: 0 1 auto; min-height: 56px; max-height: 278px; overflow-y: auto; overscroll-behavior: contain; padding: 3px 6px; scrollbar-width: thin; }
+.t3mp-list:empty { display: none; }
 .t3mp-status, .t3mp-empty { flex: 0 0 auto; padding: 12px 12px; color: var(--dsw-alias-label-caption); font-size: 12px; }
 .t3mp-error, .t3mp-warning {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -3024,38 +3245,66 @@ window.__ModuleLoader__.load({
 }
 
 .t3mp-row {
-  display: flex; align-items: center; gap: 12px; width: 100%; max-width: 100%; min-width: 0;
-  padding: 8px; border: none; border-radius: 8px; background: transparent;
-  color: inherit; text-align: left; cursor: pointer; font-family: inherit;
-  transition: background-color 100ms ease, color 100ms ease;
+  --end: 82px; position: relative; display: flex; align-items: center;
+  border-radius: 8px; color: var(--dsw-alias-label-primary);
 }
-.t3mp-row + .t3mp-row { margin-top: 2px; }
-.t3mp-row-active, .t3mp-row:hover { background: color-mix(in srgb, var(--dsw-specific-menu) 88%, var(--dsw-alias-label-primary)); }
-.t3mp-row-selected { background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent); }
-.t3mp-row-selected.t3mp-row-active { background: color-mix(in srgb, var(--dsw-specific-menu) 88%, var(--dsw-alias-label-primary)); }
-.t3mp-row-disabled { opacity: 0.5; cursor: not-allowed; }
-.t3mp-row-title { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
-.t3mp-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; line-height: 1.35; }
-.t3mp-row-provider { display: inline-flex; flex: 0 0 auto; color: var(--dsw-alias-label-caption); }
-.t3mp-row-provider-glyph { width: 14px; height: 14px; }
-.t3mp-row-end { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
-.t3mp-check { color: var(--dsw-alias-label-primary); flex: 0 0 auto; }
-.t3mp-kbd {
-  display: inline-flex; align-items: center; height: 16px; padding: 0 6px;
-  border: 1px solid var(--dsw-alias-border-l1); border-radius: 4px;
-  background: color-mix(in srgb, var(--dsw-alias-bg-layer-2) 60%, transparent);
-  color: var(--dsw-alias-label-caption); font-family: inherit; font-size: 10px; line-height: 1;
+.t3mp-row-active, .t3mp-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.t3mp-pick {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 34px;
+  color: inherit; padding: 3px 28px 3px 8px; border: 0; border-radius: inherit;
+  background: transparent; text-align: left; cursor: pointer;
 }
-.t3mp-star {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; border-radius: 6px; cursor: pointer;
-  color: var(--dsw-alias-label-caption); opacity: 0.64; transition: opacity 100ms ease, color 100ms ease;
+.t3mp-pick:disabled { opacity: .55; cursor: not-allowed; }
+.t3mp-row-name { min-width: 0; flex: 1; overflow-wrap: anywhere; font-size: 13px; font-weight: 400; line-height: 17px; letter-spacing: -.12px; }
+.t3mp-row-provider { display: inline-flex; flex: none; color: var(--dsw-alias-label-secondary); }
+.t3mp-row-provider-glyph { width: 15px; height: 15px; }
+.t3mp-check-cell { width: 14px; display: inline-flex; flex: none; margin-left: 14px; }
+.t3mp-check { width: 14px; height: 14px; }
+.t3mp-capacity, .t3mp-kbd { width: 36px; flex: none; text-align: right; white-space: nowrap; font: inherit; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-tertiary); }
+.t3mp-kbd { display: none; }
+.t3mp-star, .t3mp-copy {
+  position: absolute; display: inline-flex; align-items: center; justify-content: center;
+  padding: 0; width: 22px; height: 26px; border: 0; background: transparent; border-radius: 6px;
+  color: var(--dsw-alias-label-tertiary); cursor: pointer;
 }
-.t3mp-row:hover .t3mp-star, .t3mp-row-active .t3mp-star { opacity: 1; }
-.t3mp-star-on { opacity: 1; color: #eab308; }
+.t3mp-star { right: var(--end); opacity: 0; }
+.t3mp-star:disabled { cursor: default; }
+.t3mp-star-icon, .t3mp-clock { width: 12px; height: 12px; stroke-width: 1.7; }
+.t3mp-star-on, .t3mp-recent { opacity: .8; }
+.t3mp-star:not(:is(:focus-visible, :hover)) .t3mp-star-icon { fill: none; }
+.t3mp-recent:not(:is(:focus-visible, :hover)) .t3mp-star-icon, .t3mp-recent:is(:focus-visible, :hover) .t3mp-clock { display: none; }
+.t3mp-row:hover .t3mp-star, .t3mp-star:focus-visible { opacity: 1; }
+.t3mp-star:enabled:hover, .t3mp-copy:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
+/* Only a pointer hovering this row reveals copy. Selection and keyboard
+   navigation keep the same column widths without leaving an invisible hit target. */
+.t3mp-copy { right: 1px; visibility: hidden; pointer-events: none; }
+.t3mp-copy svg { width: 14px; height: 14px; }
+.t3mp-touch-hint { display: none; }
+@media (any-hover: hover) {
+  .t3mp-row:hover .t3mp-copy { visibility: visible; pointer-events: auto; }
+}
+.t3mp-panel[data-show-keys] .t3mp-pick { padding-right: 6px; }
+.t3mp-panel[data-show-keys] .t3mp-row { --end: 60px; }
+.t3mp-panel[data-show-keys] .t3mp-kbd { display: block; color: inherit; font-size: 11.5px; }
+.t3mp-panel[data-show-keys] :is(.t3mp-copy, .t3mp-capacity) { display: none; }
+@media (pointer: coarse) {
+  .t3mp-list { max-height: 326px; }
+  .t3mp-pick { min-height: 40px; -webkit-touch-callout: none; user-select: none; }
+  .t3mp-touch-hint { display: inline; }
+  .t3mp-footer [role=status] { font-size: 11.5px; }
+  .t3mp-rail-button { width: 30px; height: 32px; }
+  .t3mp-star { opacity: 1; height: 32px; }
+  .t3mp-star .t3mp-clock { display: none; }
+  .t3mp-star.t3mp-recent .t3mp-star-icon { display: block; }
+  .t3mp-star.t3mp-star-on .t3mp-star-icon { fill: currentColor; }
+}
+@media (any-hover: none) {
+  .t3mp-pick { padding-right: 9px; }
+  .t3mp-row { --end: 64px; }
+}
 
 .t3mp-control-row {
-  flex: 0 0 auto; margin: 0 12px; font-size: 12px; user-select: none; border-top: 1px solid var(--dsw-alias-border-l1);
+  flex: 0 0 auto; margin: 0 12px; font-size: 12px; user-select: none;
   color: var(--dsw-alias-label-primary);
   --t3mp-selected: color-mix(in srgb, var(--dsw-alias-label-primary) 89%, #a5c5ed);
   --t3mp-soft: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, var(--dsw-alias-bg-layer-2));
@@ -3142,16 +3391,20 @@ window.__ModuleLoader__.load({
 .t3mp-control-row[aria-disabled="true"] { opacity: 0.55; }
 .t3mp-star[aria-disabled="true"], .t3mp-control-row[aria-disabled="true"] * { cursor: default; }
 .t3mp-team { flex: none; min-width: 0; }
-.t3mp-team-details { padding: 0 12px 8px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
-.t3mp-team-details summary { cursor: pointer; }
-.t3mp-team-details p { margin: 6px 0 0; line-height: 1.45; overflow-wrap: anywhere; }
+.t3mp-footer {
+  display: flex; align-items: center; justify-content: space-between; flex: none; gap: 6px;
+  min-height: 41px; padding: 0 3px; margin: 0 11px; border-top: 1px solid var(--dsw-alias-border-l1);
+  font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary);
+}
 .t3mp-team-row {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  flex: 0 0 auto; padding: 8px 12px; border-top: 1px solid var(--dsw-alias-border-l1);
-  color: var(--dsw-alias-label-primary); font-size: 12px; cursor: pointer;
+  flex: 0 0 auto; padding: 6px 0; color: var(--dsw-alias-label-secondary); font-size: 12px; cursor: pointer;
 }
 .t3mp-team-row:has(:disabled) { opacity: 0.5; cursor: default; }
-.t3mp-team-switch { margin: 0; flex: 0 0 auto; accent-color: var(--dsw-alias-brand-primary); cursor: inherit; }
+.t3mp-team-switch { appearance: none; width: 28px; height: 16px; margin: 0; padding: 2px; border: none; border-radius: 12px; box-sizing: border-box; background: var(--dsw-alias-label-caption); cursor: inherit; }
+.t3mp-team-switch::before { content: ''; display: block; width: 12px; height: 12px; border-radius: 50%; background: var(--dsw-alias-label-on-color); }
+.t3mp-team-switch:checked { background: var(--dsw-alias-link); }
+.t3mp-team-switch:checked::before { transform: translateX(12px); }
 
 .t3mp-disable-dialog { width: min(440px, 100%); max-height: 100%; }
 .t3mp-disable-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -3161,7 +3414,6 @@ window.__ModuleLoader__.load({
 .t3mp-disable-error { color: var(--dsw-alias-state-error-primary); overflow-wrap: anywhere; }
 
 .t3mp-trigger-glyph, .t3mp-rail-glyph { width: 16px; height: 16px; flex: 0 0 auto; }
-.t3mp-rail-glyph { width: 20px; height: 20px; }
 
 .t3mp-toast {
   position: absolute; bottom: calc(100% + 8px); right: 0; z-index: 1200;
@@ -3515,6 +3767,14 @@ window.__ModuleLoader__.load({
       const SessionPicker = (props) => typeof props.hostId === 'string'
         ? h(RemoteSessionPicker, props)
         : h(LocalSessionPicker, props)
+      ctx.slots.inject('conversation.hero.draftComposer', () => ctx.slots.register({
+        name: 'conversation.hero.draftComposer', id: 't3-model-picker.composer',
+      }, ComposerScope))
+      for (const [id, order, component] of [['speed', 0.5, SpeedDock], ['window', 2, WindowDock]]) {
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock', id: `t3-model-picker.${id}`, order,
+        }, component))
+      }
       ctx.slots.inject('conversation.input.model', () => ctx.slots.register({
         name: 'conversation.input.model',
         // Lower than the shipped seat's default 0: same cell, different

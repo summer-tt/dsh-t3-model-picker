@@ -19,19 +19,30 @@ model directory. T3 Code is
 
 ## Features
 
-- **Provider rail.** A 44px column with `Favorites` first and one tile per
-  advertised provider. The rail and composer show provider logos where available.
-  The active rail entry carries a primary-colored indicator.
+- **Provider filter.** Pick a logo next to the search field. The grid button
+  or a second click on the active logo shows all providers. The picker remembers
+  the filter for this composer and moves the last provider to the front on
+  the next open. A missing or unavailable provider falls back to all sources.
+  Use `Alt`+`Left`/`Right` in the search field to cycle through providers.
+- **Model order.** Up to two recently used models come first, followed by
+  favorites and the rest of the catalog. The clock marks recent selections.
+  Each row starts with the provider logo and shows the original model name.
+  The check mark identifies the current selection. The window size appears
+  when the Host supplies one.
+- **Copy model ID.** Hover a row and click its copy button, long-press the
+  model on touchscreens, or press `Alt`+`C` for the highlighted row.
+  This copies the exact model ID without changing
+  the selection or adding a provider prefix.
 - **Search.** The field takes focus when the picker opens. Matching uses tiered
-  scoring over the model name, its description, the provider id and the
+  scoring over the model name, ID, description, provider ID and the
   provider name, including subsequence matching for queries of three characters
-  or more, with a small boost for favorites. Search renders one ranked list,
-  with a provider icon after each model name.
-- **Favorites.** Each model occupies one row, with a provider icon after its name. Stars are saved in `t3-model-picker.favorites` in the DSH Web profile. Browsers connected to that profile share the list. Each entry stores the model and provider IDs and the remote server ID, with `null` for the local Host.
+  or more, with a small boost for favorites. Search covers every provider.
+  Clearing the field restores the previous filter.
+- **Favorites.** Hover the row and click the star. Stars are saved in `t3-model-picker.favorites` in the DSH Web profile. Browsers connected to that profile share the list. Each entry stores the model and provider IDs and the remote server ID, with `null` for the local Host.
 - **Browser favorites import.** Reload the upgraded DSH page from the browser and address where you saved favorites. T3 merges them into the profile when the plugin loads, then clears the browser copy after DSH confirms it. Legacy favorites were shared by all DSH pages on the same browser origin. If several deployments share an origin, open the intended destination first.
 - **Jump shortcuts.** `Cmd`+`1`…`9` on macOS, `Ctrl`+`1`…`9` elsewhere, select
-  the first nine rows of the visible list; each of those rows shows its chord in
-  a `kbd` chip. The listener is live only while the card is open.
+  the first nine rows of the visible list. Hold `Cmd` or `Ctrl` to reveal the
+  shortcuts. The listener is live only while the model list is open.
 - **Toggle shortcut.** `Cmd`+`Shift`+`M` on macOS, `Ctrl`+`Shift`+`M`
   elsewhere, opens the card when it is closed and closes it when it is open,
   from anywhere in the window including the composer editor. The trigger's
@@ -39,9 +50,9 @@ model directory. T3 Code is
   trigger is. The shift leaves the bare `Cmd`+`M` text binding alone.
 - **Unavailable models.** Providers the host does not report as routable are
   marked on their rows, on the rail tile's tooltip, and on the trigger.
-- **Reasoning effort.** The composer button shows the current effort beside the
-  model name when the model advertises effort levels. A discrete slider in the picker footer selects the effort supported by the current model. In compact layout the button retains the effort and its tooltip shows both the model and effort.
-- **Session speed and context window.** The session's Magpie Connect host sets the options and defaults for each provider and model in `sessionControlRoutes`. It can offer either control independently. Speed requests Standard, Fast or Ultrafast. The context window sets the local token budget. A fixed value still appears on the composer button or in its tooltip. Segmented buttons appear when at least two options are available. An outline bolt means Fast, a solid bolt means Ultrafast, and Standard has no bolt.
+- **Reasoning effort.** Click the effort level beside the model name to open its slider.
+- **Session speed and context window.** The session's Magpie Connect host sets the options and defaults for each provider and model in `sessionControlRoutes`. It can offer either control independently. The speed selector next to the throughput reading requests Standard, Fast or Ultrafast. The window selector beside context usage sets the local token budget. Fixed values are read-only. In composers without a statistics row the controls appear next to the model.
+- **Moving between controls.** From an empty search field, `Tab` opens reasoning effort and `Shift`+`Tab` opens the window selector when available. The controls in a composer share one draft. Switching between them keeps pending edits.
 - **Restoring local sessions.** If the agent is still starting, the picker retries twice. It also checks for missing settings when the session opens, the agent becomes available, or a run starts. If a refresh fails, the button keeps the last confirmed speed and context window for that session and model. A warning on the button means the settings could not be loaded. Open the picker and select **Retry** to check again.
 - **Choosing a value.** Click or tap a label, a segmented button, or the reasoning track. The track selects the nearest level. Drag across any control to preview a choice and release to select it. Use the arrow keys to step through the options on a focused control. When available, **Model default** resets reasoning effort.
 - **Save on close.** Select the checked model again, click outside, or toggle the picker to close it and save the edited controls together on a compatible Host. Escape closes the picker and discards the current control edits. The composer waits for confirmation before sending. If the Host withdraws editing permission or a save fails, DSH keeps the message draft and shows a notification. Reopen the picker to restore available changes or discard them before sending.
@@ -49,7 +60,7 @@ model directory. T3 Code is
 - **Edits during a run.** You can change reasoning effort for a native provider in a local or Zen Remote session. For Magpie models the host confirms which controls can change during a run. A model with reasoning levels can offer effort alone, even with no speed or context window configuration. Changes apply on the next model step. The current request and its retries keep their original settings. If editing is unavailable, the menu explains why.
 - **Reducing the window.** The composer shows the effective window while the context buttons keep your choice. If the host cannot apply a smaller window, DSH shows a notification with the retained window and keeps the other saved edits.
 - **Agent teamwork.** The picker footer shows a root session's saved Team
-  setting when the host exposes Agent Teams. Expand **Team settings** to read
+  setting when the host exposes Agent Teams. Hover the switch to read
   how the shared task board affects token usage. The switch is available
   regardless of the model's effort levels. Disabling Team after a request opens
   a confirmation using the host's in-app warning dialog.
@@ -169,12 +180,11 @@ it receives nothing and the local routes keep serving browsers.
 
 ## Differences from T3 Code
 
-Four deliberate departures, all recorded in `client.js`:
-
-- Search and favorites identify the provider with an inline icon after each model name.
-- A footer row keeps the reasoning-effort selector reachable. T3 keeps effort
-  in a sibling control, while in DeepSeek Harness this seat is the composer's
-  only effort control.
+- Search, favorites and the composer use the same leading provider icon.
+- The `conversation.hero.draftComposer` wrapper scopes the two
+  `conversation.composer.dock` entries to a single composer occurrence.
+  The model seat portals its controls into those entries, so a second view of
+  the same session has its own anchors, permissions and draft.
 - The row of the model in use carries a check mark. This seat is single-select
   and the trigger is not always in view.
 - `Cmd`/`Ctrl`+`Shift`+`M` opens and closes the card. T3 leaves opening to the
@@ -188,8 +198,7 @@ Four deliberate departures, all recorded in `client.js`:
   belong to local root sessions.
 - Jump chords stay open-only, as in T3. `Cmd`/`Ctrl`+`Shift`+`M` is the one
   chord that works with the card closed.
-- The effort footer only ever shows models whose provider advertises reasoning
-  metadata.
+- The effort selector needs reasoning metadata from the provider.
 
 ## Development
 
