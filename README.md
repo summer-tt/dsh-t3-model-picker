@@ -49,7 +49,7 @@ model directory. T3 Code is
   tooltip carries the chord. On a locked session the chord is inert, as the
   trigger is. The shift leaves the bare `Cmd`+`M` text binding alone.
 - **Unavailable models.** Providers the host does not report as routable are
-  marked on their rows, on the rail tile's tooltip, and on the trigger.
+  marked on their rows, in the provider button's tooltip, and on the trigger.
 - **Reasoning effort.** Click the effort level beside the model name to open its slider.
 - **Session speed and context window.** The session's Magpie Connect host sets the options and defaults for each provider and model in `sessionControlRoutes`. It can offer either control independently. The speed selector next to the throughput reading requests Standard, Fast or Ultrafast. The window selector beside context usage sets the local token budget. Fixed values are read-only. In composers without a statistics row the controls appear next to the model.
 - **Moving between controls.** From an empty search field, `Tab` opens reasoning effort and `Shift`+`Tab` opens the window selector when available. The controls in a composer share one draft. Switching between them keeps pending edits.
@@ -67,14 +67,14 @@ model directory. T3 Code is
 
 ## Install
 
-Install T3 `1.1.0+4.0` from Git in the Web or Desktop profile. For Magpie models, pair it with Magpie Connect `0.9.4+2.0` on the session Host to edit reasoning effort during a run. Native providers can use this feature without Magpie Connect.
+Install T3 `1.1.0+5.0` from Git in the Web or Desktop profile. For Magpie models, pair it with Magpie Connect `0.9.4+2.0` on the session Host to edit reasoning effort during a run. Native providers can use this feature without Magpie Connect.
 
-In `1.1.0+4.0`, `1.1.0` identifies the upstream base and `+4.0` identifies the fork revision. Pin the full release tag and verify the resolved commit in the lockfile. `pnpm pack` can strip the revision from the package version.
+In `1.1.0+5.0`, `1.1.0` identifies the upstream base and `+5.0` identifies the fork revision. Pin the full release tag and verify the resolved commit in the lockfile. `pnpm pack` can strip the revision from the package version.
 
-The earlier logo-only release can be installed with:
+Use `desktop` in place of `web` for the Desktop profile.
 
 ```sh
-dsh plugin --profile web add https://github.com/summer-tt/dsh-t3-model-picker/releases/download/fork-1.1.3-logos.1/dsh-t3-model-picker.tgz
+dsh plugin --profile web add 'git+https://github.com/summer-tt/dsh-t3-model-picker.git#1.1.0+5.0'
 ```
 
 This release uses the same package name as upstream and replaces its copy in

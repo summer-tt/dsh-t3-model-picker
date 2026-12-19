@@ -1,12 +1,12 @@
 {
   "name": "dsh-t3-model-picker",
-  "version": "1.1.0+4.0",
+  "version": "1.1.0+5.0",
   "x-fork": {
     "upstream": "yusufameri/dsh-t3-model-picker",
     "upstreamVersion": "1.1.0",
     "upstreamCommit": "d3a58dddfb363824c7ba4b2ac0d4fb2089cadaff"
   },
-  "description": "T3 Code's model picker for DeepSeek Harness: a provider rail, ranked search, favorites, a Cmd/Ctrl+Shift+M toggle and Cmd/Ctrl+1..9 shortcuts in the composer.",
+  "description": "A compact model picker for the DeepSeek Harness composer with provider filters, ranked search, recent models, favorites and model ID copying.",
   "type": "module",
   "license": "MIT",
   "author": "yusufameri",
