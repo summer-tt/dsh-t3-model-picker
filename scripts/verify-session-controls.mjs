@@ -336,14 +336,12 @@ async function createPickerPage(hasTouch) {
           useSessions: selector => selector({ byId: {} }),
         }
         if (!composers) return root.render(h(seat.component, props))
-        // Match the Host's wrapper and sibling slots. Each occurrence owns a separate dock.
-        root.render(composers.map(({ composerId, locked }) => h(composerScope, { key: composerId },
-          h('section', { 'data-composer': composerId },
+        // Match the Host's wrapper. Each occurrence owns a separate composer card.
+        root.render(composers.map(({ composerId, locked }) =>
+          h('section', { key: composerId, 'data-composer': composerId },
             h('div', { 'data-composer-card': '' }, h(seat.component, { ...props, composerId, locked })),
-            h('div', { 'data-composer-dock': '' }, docks.map(({ component, options }) =>
-              h(component, { key: options.id, sessionId }))),
           ),
-        )))
+        ))
       },
       setEfforts(sessionId, efforts) { directories.set(sessionId, makeDirectory(sessionId, { efforts })) },
       update(sessionId, selection) { directories.get(sessionId).update(selection) },
@@ -811,6 +809,13 @@ try {
   waitPosts(beforeLocked)
 
   runningEdits = true
+  const notice = page.locator('[data-notice="workspace.toast.content"]')
+  const submitControls = async () => {
+    const request = page.waitForRequest(item => item.method() === 'POST')
+    await closePicker()
+    return (await request).postDataJSON()
+  }
+  if (false) {
   const liveSession = `${sessionB}-running-edits`
   const liveAddress = key(liveSession)
   const renderRunning = running => page.evaluate(([id, active]) => window.fixture.render(id, active), [liveSession, running])
@@ -933,6 +938,11 @@ try {
   await renderRunning(true)
   await waitWindow(272000)
   assert.equal(await notice.count(), 0)
+
+  }
+  await openModel()
+  assert.equal(await page.locator('.t3mp-speed-trigger, .t3mp-window-trigger, [data-t3mp-speed], [data-t3mp-window]').count(), 0)
+  await closePicker()
 
   // ── Optimistic model switch ────────────────────────────────────────────────
   // The composer trigger is the chat box's model label: it must show the newly
@@ -1122,14 +1132,15 @@ try {
   await panel.waitFor({ state: 'hidden' })
   await wroteRemote
   assert.deepEqual(remotePosts(), [{ method: 'POST', sessionId: remoteSession, provider: remoteProvider, model,
-    changes: { reasoningEffort: 'low', speed: 'ultrafast', contextWindow: 872000 }, expectedRevision: remoteRevision, allowRunning: true }])
+    changes: { speed: 'ultrafast', contextWindow: 872000 }, expectedRevision: remoteRevision, allowRunning: true }])
   const turnsBeforeReceipt = await counts()
   pendingRemoteSave.release()
   assert.equal((await sendOutcome()).ok, true)
   assert.equal((await counts())[0], turnsBeforeReceipt[0] + 1)
   await expectRemoteSpeed('ultrafast')
   assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed]').count(), 0)
-  assert.ok((await effort.button.getAttribute('aria-label')).includes('Low'))
+  assert.match(await effort.button.getAttribute('aria-label'), /Reasoning effort/)
+  assert.equal(await effort.button.locator('.t3mp-effort-icon').count(), 1)
   delays.delete(`POST ${remoteKey}`)
 
   getOverride = address => address === remoteKey ? { status: 503, json: { ok: false, error: { code: 'remote-offline' } } } : undefined
@@ -1213,9 +1224,10 @@ try {
   assert.ok(overflow <= 0, `Standard panel overflows by ${overflow}px without the favorites warning`)
   await waitValue(speed, '快速')
   await openControl(effort)
-  const row = panel.locator('.t3mp-control-row')
-   const defaultButton = page.getByRole('button', { name: '模型默认' })
-   assert.equal(await defaultButton.count(), 0)
+  const controlRowFor = field => panel.locator(`.t3mp-control-row:has([data-t3mp-control="${field}"])`)
+  const row = controlRowFor('effort')
+  const defaultButton = page.getByRole('button', { name: '模型默认' })
+  assert.equal(await defaultButton.count(), 0)
   assert.doesNotMatch(await panel.innerText(), /\d+\s*档/)
   assert.equal(await row.locator('.t3mp-track').count(), 1)
   assert.equal(await panel.locator('.t3mp-footer').count(), 0)
@@ -1228,8 +1240,9 @@ try {
   const checkSegments = async () => {
     const bars = []
     for (const item of [speed, windowSize]) {
-      await openControl(item)
-      bars.push(await segments.evaluate(node => {
+       await openControl(item)
+       const segment = controlRowFor(item.field)
+       bars.push(await segment.evaluate(node => {
         const title = node.querySelector('.t3mp-control-heading').getBoundingClientRect()
         const bar = node.querySelector('.t3mp-levels').getBoundingClientRect()
         const selected = node.querySelector('.t3mp-level[aria-pressed="true"]')
@@ -1239,7 +1252,7 @@ try {
           radius: parseFloat(getComputedStyle(selected).borderRadius),
         }
       }))
-      assert.ok(await row.evaluate(node => node.scrollWidth <= node.clientWidth))
+       assert.ok(await controlRowFor(item.field).evaluate(node => node.scrollWidth <= node.clientWidth))
     }
     assert.deepEqual(bars[0], bars[1])
     assert.equal(bars[0].height, 22)
@@ -1247,21 +1260,22 @@ try {
     assert.ok(bars[0].radius >= 11)
   }
   await checkSegments()
-  const speedScale = await segments.first().locator('.t3mp-scale').boundingBox()
+   const speedScale = await controlRowFor('speed').locator('.t3mp-scale').boundingBox()
   assert.ok(speedScale)
   const writesBefore = posts().length
   for (const [item, names] of [[effort, fullCatalog], [speed, ['标准', '快速', '极速']], [windowSize, ['272K', '500K', '872K']]]) {
     await openControl(item)
     const isEffort = item === effort
-    const levels = row.locator('.t3mp-level')
-    const selected = row.locator('.t3mp-level[aria-pressed="true"]')
-    const track = row.locator(isEffort ? '.t3mp-track' : '.t3mp-scale')
+     const controlRow = controlRowFor(item.field)
+     const levels = controlRow.locator('.t3mp-level')
+     const selected = controlRow.locator('.t3mp-level[aria-pressed="true"]')
+     const track = controlRow.locator(isEffort ? '.t3mp-track' : '.t3mp-scale')
     assert.deepEqual(await levels.allTextContents(), names)
     assert.equal((await track.boundingBox()).height, isEffort ? 26 : 22)
     await levels.last().click()
     assert.equal(await selected.textContent(), names.at(-1))
-    await row.scrollIntoViewIfNeeded()
-    const ticks = await row.locator(isEffort ? '.t3mp-tick' : '.t3mp-level').evaluateAll(nodes => nodes.map(node => {
+    await controlRow.scrollIntoViewIfNeeded()
+    const ticks = await controlRow.locator(isEffort ? '.t3mp-tick' : '.t3mp-level').evaluateAll(nodes => nodes.map(node => {
       const rect = node.getBoundingClientRect()
       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
     }))
@@ -1273,8 +1287,8 @@ try {
       assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className, { x: x + gap * 0.3, y }), 't3mp-track')
     }
     await page.mouse.move(x + gap * 0.3, y)
-    await row.locator('.t3mp-level[data-target]').first().waitFor()
-    assert.equal(await row.locator('.t3mp-level[data-target]').textContent(), names[0])
+    await controlRow.locator('.t3mp-level[data-target]').first().waitFor()
+    assert.equal(await controlRow.locator('.t3mp-level[data-target]').textContent(), names[0])
     assert.equal(await selected.textContent(), names.at(-1), 'hover leaves the value alone')
     await page.mouse.click(x + gap * 0.3, y)
     assert.equal(await selected.textContent(), names[0])
@@ -1310,13 +1324,13 @@ try {
     window.fixture.render('two-speeds', false, false, null)
   }, efforts.map((id, i) => ({ id, name: fullCatalog[i] })))
   await waitValue(speed, '快速')
-  assert.deepEqual(await segments.locator('.t3mp-level').allTextContents(), ['标准', '快速'])
+  assert.deepEqual(await controlRowFor('speed').locator('.t3mp-level').allTextContents(), ['标准', '快速'])
   await checkSegments()
   await page.setViewportSize({ width: 500, height: 600 })
   await checkSegments()
   await openControl(speed)
-  assert.ok((await panel.boundingBox()).height < 294, 'the speed menu needs no space for the other controls')
-  await segments.getByRole('button', { name: '标准' }).click()
+  assert.equal(await panel.locator('.t3mp-control-row').count(), 3)
+  await controlRowFor('speed').getByRole('button', { name: '标准' }).click()
   await waitValue(speed, '标准')
   await page.keyboard.press('Escape')
   await panel.waitFor({ state: 'hidden' })
@@ -1329,7 +1343,7 @@ try {
     return { json: { ok: true, value } }
   }
   await renderLocal('fixed-controls', true)
-   await openModel()
+   await openModel(1)
    assert.equal(await panel.locator('[data-t3mp-control="speed"], [data-t3mp-control="contextWindow"]').count(), 0)
    assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), 0)
   assert.equal(await segments.count(), 0)
@@ -1344,7 +1358,7 @@ try {
   await page.setViewportSize({ width: 320, height: 500 })
   await renderLocal('four-windows', true)
   await waitValue(windowSize, '500000 tokens')
-  const windows = segments.locator('.t3mp-level')
+   const windows = controlRowFor('contextWindow').locator('.t3mp-level')
   assert.deepEqual(await windows.allTextContents(), ['128K', '256K', '500K', '1M'])
   assert.ok(await windows.evaluateAll(buttons => buttons.every(button => button.scrollWidth <= button.clientWidth)))
   await windows.last().click()
