@@ -511,6 +511,13 @@ try {
   }))
   assert.ok(effortTicks.length >= 2)
   assert.ok(effortTicks.every(tick => tick.radius === '50%'))
+  const effortSegments = await panel.locator('.t3mp-effort .t3mp-level').evaluateAll(nodes => nodes.map(node => ({
+    before: getComputedStyle(node, '::before').content,
+    after: getComputedStyle(node, '::after').content,
+    afterWidth: getComputedStyle(node, '::after').width,
+  })))
+  assert.ok(effortSegments.slice(0, -1).every(segment => segment.before === 'none' && segment.after !== 'none' && segment.afterWidth !== '0px'))
+  assert.equal(effortSegments.at(-1).after, 'none')
   assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed], .t3mp-speed-trigger, .t3mp-window-trigger').count(), 0)
   assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 1)
   assert.ok(await panel.getByRole('switch', { name: 'Agent Teams' }).isVisible())
