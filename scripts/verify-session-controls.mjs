@@ -487,6 +487,28 @@ try {
   assert.equal(await page.locator('.t3mp-trigger-label').textContent(), `${model}:medium`)
   assert.equal(await page.locator('.t3mp-effort-trigger').count(), 0)
   assert.equal(await page.locator('[data-t3mp-composer-control="speed"], [data-t3mp-composer-control="contextWindow"]').count(), 2)
+  const assertCompactDockMenu = async (field, expected, minWidth) => {
+    const button = page.locator(`[data-t3mp-composer-control="${field}"]`)
+    await button.click()
+    await page.locator(`.t3mp-panel[data-menu="${field}"]`).waitFor()
+    const popup = page.locator(`.t3mp-panel[data-menu="${field}"]`)
+    assert.deepEqual(await popup.locator('.t3mp-compact-option').allTextContents(), expected)
+    assert.equal(await popup.locator('.t3mp-control-heading, .t3mp-segmented').count(), 0)
+    assert.ok((await popup.boundingBox()).width >= minWidth)
+    assert.notEqual(await popup.locator('.t3mp-compact-option[aria-selected="true"]').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)')
+    const centers = await page.evaluate(({ field }) => {
+      const button = document.querySelector(`[data-t3mp-composer-control="${field}"]`).getBoundingClientRect()
+      const popup = document.querySelector(`.t3mp-panel[data-menu="${field}"]`).getBoundingClientRect()
+      return { button: button.left + button.width / 2, buttonRect: { left: button.left, width: button.width }, popup: popup.left + popup.width / 2, popupRect: { left: popup.left, width: popup.width }, style: document.querySelector(`.t3mp-panel[data-menu="${field}"]`).style.cssText }
+    }, { field })
+    assert.ok(Math.abs(centers.button - centers.popup) < 30, `${field} popup is centered on its dock trigger: ${JSON.stringify({ centers, count: await page.locator(`[data-t3mp-composer-control="${field}"]`).count() })}`)
+    await popup.locator('.t3mp-compact-option[aria-selected="true"]').click()
+    await popup.waitFor({ state: 'hidden' })
+  }
+  await assertCompactDockMenu('speed', ['Standard', 'Fast', 'Ultrafast'], 88)
+  await openModel()
+  await assertCompactDockMenu('contextWindow', ['272K', '500K', '872K'], 96)
+  await openModel()
   const effortTicks = await panel.locator('.t3mp-effort .t3mp-tick').evaluateAll(nodes => nodes.map(node => {
     const style = getComputedStyle(node)
     return { radius: style.borderRadius, width: style.width, height: style.height }
@@ -1444,8 +1466,8 @@ try {
       const card = composer.locator('[data-composer-card]')
       await card.locator('.t3mp-trigger').waitFor()
       assert.equal(await card.locator('.t3mp-effort-trigger').count(), 0)
-       assert.equal(await composer.locator('.t3mp-speed-trigger, .t3mp-window-trigger').count(), 2)
-   }
+    }
+    assert.equal(await page.locator('.t3mp-speed-trigger, .t3mp-window-trigger').count(), 4)
 
   if (process.env.T3_TEST_MAGPIE_DIR) {
     const { apply } = await import(pathToFileURL(join(process.env.T3_TEST_MAGPIE_DIR, 'lib/index.js')))

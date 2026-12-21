@@ -2050,6 +2050,7 @@ window.__ModuleLoader__.load({
       const triggerRef = useRef(null)
       const speedRef = useRef(null)
       const windowRef = useRef(null)
+      const dockAnchorRef = useRef(null)
       const activeTrigger = { models: triggerRef, speed: speedRef, contextWindow: windowRef }[menu]
       const panelRef = useRef(null)
       const searchRef = useRef(null)
@@ -2643,6 +2644,7 @@ window.__ModuleLoader__.load({
         const onPointerDown = (event) => {
           if (rootRef.current?.contains(event.target) === true) return
           if (panelRef.current?.contains(event.target) === true) return
+          if (speedRef.current?.contains(event.target) || windowRef.current?.contains(event.target)) return
           close(false)
         }
         document.addEventListener('pointerdown', onPointerDown, true)
@@ -2701,6 +2703,7 @@ window.__ModuleLoader__.load({
             const focused = document.activeElement
             const root = rootRef.current
             return panelRef.current?.contains(focused) === true || root?.contains(focused) === true ||
+              speedRef.current?.contains(focused) || windowRef.current?.contains(focused) ||
               root?.closest('[data-composer-card], [data-zen-remote="new-conversation"]')?.contains(focused) === true
           },
           toggle,
@@ -2714,27 +2717,56 @@ window.__ModuleLoader__.load({
       // dock. Let short results shrink and remeasure after async data arrives.
       useLayoutEffect(() => {
         if (!open) { setMenuPos(null); return }
+        const getTriggerNode = () => menu === 'models'
+          ? triggerRef.current
+          : dockAnchorRef.current ?? document.querySelector(`[data-t3mp-composer-control="${menu}"]`) ?? activeTrigger.current
+        const applyCompactSurface = () => {
+          if (menu === 'models' || panelRef.current === null) return
+          const rootStyle = getComputedStyle(document.documentElement)
+          const readToken = (name, fallback) => rootStyle.getPropertyValue(name).trim() || fallback
+          panelRef.current.style.setProperty('background-color', readToken('--dsw-alias-interactive-bg-hover', '#eef1f5'), 'important')
+          panelRef.current.style.setProperty('border', `1px solid ${readToken('--dsw-alias-border-l1', '#e3e7eb')}`, 'important')
+          panelRef.current.style.setProperty('box-shadow', readToken('--dsw-elevation-prominent', '0 5px 20px rgba(21,34,56,.12)'), 'important')
+          panelRef.current.querySelector('[aria-selected="true"]')?.style.setProperty(
+            'background-color', readToken('--dsw-specific-menu', '#fff'), 'important',
+          )
+        }
         const place = () => {
-          const rect = (activeTrigger.current ?? triggerRef.current)?.getBoundingClientRect()
+          const triggerNode = getTriggerNode()
+          const rect = triggerNode?.getBoundingClientRect()
           if (rect === undefined) return
-          const width = panelRef.current?.offsetWidth ?? PANEL_WIDTH
-          const above = rect.top - 8 - PANEL_MARGIN
-          const below = window.innerHeight - rect.bottom - 8 - PANEL_MARGIN
+          const compactMenu = menu !== 'models'
+          const margin = compactMenu ? 8 : PANEL_MARGIN
+          const width = compactMenu ? menu === 'speed' ? 88 : 96 : panelRef.current?.offsetWidth ?? PANEL_WIDTH
+          const above = rect.top - margin - margin
+          const below = window.innerHeight - rect.bottom - margin - margin
           const fitsAbove = above >= Math.min(panelRef.current?.offsetHeight ?? 360, 360) || above >= below
           const maxHeight = Math.max(1, fitsAbove ? above : below)
-          const left = Math.max(PANEL_MARGIN, Math.min(rect.right - width, window.innerWidth - width - PANEL_MARGIN))
-          const top = fitsAbove ? undefined : rect.bottom + 8
-          const bottom = fitsAbove ? window.innerHeight - rect.top + 8 : undefined
-          setMenuPos(previous => previous?.left === left && previous.top === top && previous.bottom === bottom && previous.maxHeight === maxHeight
-            ? previous : { left, top, bottom, maxHeight })
+          const center = rect.left + rect.width / 2
+          const left = compactMenu
+            ? Math.max(margin, Math.min(center - width / 2, window.innerWidth - width - margin))
+            : Math.max(PANEL_MARGIN, Math.min(rect.right - width, window.innerWidth - width - PANEL_MARGIN))
+          const top = fitsAbove ? undefined : rect.bottom + margin
+          const bottom = fitsAbove ? window.innerHeight - rect.top + margin : undefined
+          const next = { left, top, bottom, maxHeight, ...(compactMenu ? { width } : {}) }
+          setMenuPos(previous => previous?.left === next.left && previous.top === next.top
+            && previous.bottom === next.bottom && previous.maxHeight === next.maxHeight && previous.width === next.width
+            ? previous : next)
         }
         place()
+        applyCompactSurface()
+        const frame = window.requestAnimationFrame(() => {
+          place()
+          window.requestAnimationFrame(place)
+        })
         const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null
         if (panelRef.current) observer?.observe(panelRef.current)
-        if (activeTrigger.current) observer?.observe(activeTrigger.current)
+        const triggerNode = getTriggerNode()
+        if (triggerNode) observer?.observe(triggerNode)
         window.addEventListener('scroll', place, true)
         window.addEventListener('resize', place)
         return () => {
+          window.cancelAnimationFrame(frame)
           observer?.disconnect()
           window.removeEventListener('scroll', place, true)
           window.removeEventListener('resize', place)
@@ -3038,27 +3070,71 @@ window.__ModuleLoader__.load({
         }, t('action.discardControls')),
       )
 
+      const compactControl = !modelsOpen && visibleControls.length === 1 && (() => {
+        const [field, choices] = visibleControls[0]
+        const value = controlValues[field]
+        const disabled = disabledReason(field) !== undefined
+        const index = Math.max(0, choices.findIndex(choice => choice.value === value))
+        return h('div', { className: 't3mp-control-row t3mp-compact-row', 'aria-disabled': disabled || undefined },
+          h('div', { className: 't3mp-scale' },
+            h('input', {
+              className: 't3mp-control-slider', 'data-t3mp-control': field, type: 'range',
+              min: 0, max: Math.max(0, choices.length - 1), step: 1, value: index,
+              'aria-label': t(`${field}.row`), 'aria-valuetext': choices[index]?.ariaLabel ?? choices[index]?.label,
+              'aria-disabled': disabled || undefined, tabIndex: disabled ? -1 : undefined,
+              onChange: event => edit(field, choices[event.currentTarget.valueAsNumber]?.value),
+              onKeyDown: event => { if (RANGE_KEYS.has(event.key)) event.stopPropagation() },
+            }),
+            h('div', { className: 't3mp-compact-menu', role: 'listbox', 'aria-label': t(`${field}.row`) },
+              choices.map(choice => h('button', {
+                key: choice.value,
+                type: 'button',
+                className: 't3mp-compact-option t3mp-level',
+                role: 'option',
+                'aria-selected': choice.value === value,
+                'aria-pressed': choice.value === value,
+                style: choice.value === value ? {
+                  backgroundColor: 'var(--dsw-specific-menu, #fff)',
+                  color: 'var(--dsw-alias-label-primary)',
+                  fontWeight: 600,
+                } : undefined,
+                disabled: disabled || choice.selectable === false,
+                onClick: () => {
+                  edit(field, choice.value)
+                  close(true)
+                },
+              }, choice.label)))))
+      })()
+
+      const panelStyle = compactControl ? {
+        ...(menuPos ?? { visibility: 'hidden', left: 0, top: 0 }),
+        backgroundColor: 'var(--dsw-alias-interactive-bg-hover, #eef1f5)',
+        border: '1px solid var(--dsw-alias-border-l1, #e3e7eb)',
+        borderRadius: 13,
+        boxShadow: 'var(--dsw-elevation-prominent, 0 5px 20px rgba(21,34,56,.12))',
+      } : menuPos ?? { visibility: 'hidden', left: 0, top: 0 }
       const panel = open && h('div', {
         ref: panelRef,
         className: 't3mp-panel',
         tabIndex: -1,
         'data-menu': menu,
         'data-show-keys': showKeys || undefined,
-        style: menuPos ?? { visibility: 'hidden', left: 0, top: 0 },
+        style: panelStyle,
         role: 'dialog',
         'aria-label': t(modelsOpen ? 'panel.aria' : `${menu}.row`),
         onKeyDown: onPanelKeyDown,
       },
         h('div', { className: 't3mp-main' },
+          compactControl,
           modelsOpen && header,
-          statusNodes,
+          compactControl ? null : statusNodes,
           modelsOpen && h('div', { className: 't3mp-list scrollable' }, visibleRows.map(renderModelRow)),
           modelsOpen && empty ? h('div', { className: 't3mp-empty' }, t('empty.models')) : null,
-          busy && !keepControls ? null : controlRows,
+          compactControl ? null : busy && !keepControls ? null : controlRows,
           !modelsOpen && !busy && !controlRows.length && !controlsFeedback
             ? h('div', { className: 't3mp-status', role: 'status' }, t('status.controlsUnavailable')) : null,
-          controlsFeedback,
-          busy ? null : saveFeedback,
+          compactControl ? null : controlsFeedback,
+          compactControl ? null : busy ? null : saveFeedback,
           modelsOpen && copyStatus && h('div', { className: 't3mp-copy-status', role: 'status' }, copyStatus.text),
           modelsOpen && hasTeam && h('section', { className: 't3mp-team t3mp-team-panel', 'aria-label': t('team.settings') },
             h('label', { className: 't3mp-team-row', title: t('team.description') }, t('team.label'),
@@ -3083,7 +3159,31 @@ window.__ModuleLoader__.load({
           type: 'button', className: `t3mp-control-trigger ${className}`, ref,
           'data-t3mp-composer-control': field,
           'aria-label': title, title, 'aria-expanded': expanded, 'aria-haspopup': 'dialog',
-          disabled: locked || !canOpen, ...extra, onClick: () => openMenu(field),
+          disabled: locked || !canOpen, ...extra, onClick: event => {
+            if (field === 'speed') speedRef.current = event.currentTarget
+            if (field === 'contextWindow') windowRef.current = event.currentTarget
+            dockAnchorRef.current = event.currentTarget
+            openMenu(field)
+            if (field === 'speed' || field === 'contextWindow') {
+              const anchor = event.currentTarget
+              const width = field === 'speed' ? 88 : 96
+              const reposition = () => {
+                const rect = anchor.getBoundingClientRect()
+                const height = panelRef.current?.offsetHeight ?? 0
+                const margin = 8
+                const above = rect.top - margin - margin
+                const below = window.innerHeight - rect.bottom - margin - margin
+                const top = above >= height || above >= below ? undefined : rect.bottom + margin
+                const bottom = top === undefined ? window.innerHeight - rect.top + margin : undefined
+                const center = rect.left + rect.width / 2
+                setMenuPos({
+                  left: Math.max(margin, Math.min(center - width / 2, window.innerWidth - width - margin)),
+                  top, bottom, maxHeight: Math.max(1, top === undefined ? above : below), width,
+                })
+              }
+              window.requestAnimationFrame(() => window.requestAnimationFrame(reposition))
+            }
+          },
         }, label ?? t(`${field}.row`),
         h(ChevronDownIcon, { className: expanded ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }))
         return dock?.[field] && !draftMode ? ReactDOM.createPortal(button, dock[field]) : button
@@ -3231,6 +3331,30 @@ window.__ModuleLoader__.load({
 
 .t3mp-panel:focus { outline: none; }
 .t3mp-panel button { font-family: inherit; }
+.t3mp-panel[data-menu="speed"], .t3mp-panel[data-menu="contextWindow"] {
+  width: auto; min-width: 0; max-width: calc(100vw - 16px); padding: 6px;
+  border: 1px solid var(--dsw-alias-border-l1) !important; border-radius: 13px;
+  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, var(--dsw-alias-bg-layer-2)) !important;
+  box-shadow: var(--dsw-elevation-prominent) !important;
+}
+.t3mp-panel[data-menu="speed"] { min-width: 88px; }
+.t3mp-panel[data-menu="contextWindow"] { min-width: 96px; }
+.t3mp-panel[data-menu="speed"] .t3mp-main,
+.t3mp-panel[data-menu="contextWindow"] .t3mp-main { overflow: visible; flex: none; }
+.t3mp-compact-menu { display: grid; gap: 2px; width: 100%; }
+.t3mp-compact-option {
+  display: flex; align-items: center; justify-content: center; width: 100%; height: 29px;
+  padding: 0 8px; border-radius: 7px; color: var(--dsw-alias-label-secondary);
+  background: transparent; font-size: 12.5px; white-space: nowrap;
+}
+.t3mp-compact-option:hover, .t3mp-compact-option[aria-selected="true"] {
+  color: var(--dsw-alias-label-primary); background: var(--dsw-specific-menu);
+}
+.t3mp-compact-option[aria-selected="true"] { font-weight: 600; }
+.t3mp-compact-option:disabled { cursor: default; opacity: 0.55; }
+.t3mp-compact-row { margin: 0; }
+.t3mp-compact-row .t3mp-scale { position: relative; width: 100%; }
+.t3mp-compact-row .t3mp-control-slider { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .t3mp-rail { display: flex; flex: none; align-items: center; gap: 2px; min-width: 0; max-width: 52%; padding-left: 6px; border-left: 1px solid var(--dsw-alias-border-l1); }
 .t3mp-rail-inner { display: flex; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
 .t3mp-rail-inner::-webkit-scrollbar { display: none; }
