@@ -1580,7 +1580,9 @@ window.__ModuleLoader__.load({
           !segmented && h('div', {
             className: 't3mp-track', 'aria-hidden': true,
             style: {
-              '--t3mp-progress': `${(index / Math.max(1, count - 1)) * 100}%`,
+              '--t3mp-rail-start': `${count > 0 ? 50 / count : 0}%`,
+              '--t3mp-rail-span': `${count > 0 ? Math.max(0, count - 1) / count * 100 : 0}%`,
+              '--t3mp-progress': `${count > 0 ? Math.max(0, index) / count * 100 : 0}%`,
             },
           }),
           h('div', {
@@ -3353,10 +3355,10 @@ window.__ModuleLoader__.load({
   position: absolute; inset: 0 0 auto; height: 26px; z-index: 1;
 }
 .t3mp-track::before, .t3mp-track::after {
-  content: ''; position: absolute; left: 0; top: 13px; height: 2px; border-radius: 999px;
+  content: ''; position: absolute; left: var(--t3mp-rail-start); top: 13px; height: 2px; border-radius: 999px;
 }
 .t3mp-track::before {
-  width: 100%; background: color-mix(in srgb, var(--dsw-alias-label-primary) 16%, var(--dsw-alias-bg-layer-2));
+  width: var(--t3mp-rail-span); background: color-mix(in srgb, var(--dsw-alias-label-primary) 16%, var(--dsw-alias-bg-layer-2));
 }
 .t3mp-track::after { width: var(--t3mp-progress); background: var(--t3mp-selected); }
 .t3mp-track:active { cursor: grabbing; }

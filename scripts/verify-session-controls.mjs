@@ -516,6 +516,7 @@ try {
     trackWidth: node.getBoundingClientRect().width,
     before: {
       content: getComputedStyle(node, '::before').content,
+      left: getComputedStyle(node, '::before').left,
       width: getComputedStyle(node, '::before').width,
       height: getComputedStyle(node, '::before').height,
     },
@@ -527,7 +528,10 @@ try {
   }))
   assert.match(effortRail.progress, /%$/)
   assert.equal(effortRail.before.content, '""')
-  assert.equal(Number.parseFloat(effortRail.before.width), effortRail.trackWidth)
+  const expectedRailStart = effortRail.trackWidth / (2 * effortTicks.length)
+  const expectedRailSpan = effortRail.trackWidth * (effortTicks.length - 1) / effortTicks.length
+  assert.ok(Math.abs(Number.parseFloat(effortRail.before.left) - expectedRailStart) < 0.1)
+  assert.ok(Math.abs(Number.parseFloat(effortRail.before.width) - expectedRailSpan) < 0.1)
   assert.equal(effortRail.before.height, '2px')
   assert.equal(effortRail.after.content, '""')
   assert.ok(Number.parseFloat(effortRail.after.width) >= 0)
