@@ -2719,7 +2719,7 @@ window.__ModuleLoader__.load({
         if (!open) { setMenuPos(null); return }
         const getTriggerNode = () => menu === 'models'
           ? triggerRef.current
-          : dockAnchorRef.current ?? document.querySelector(`[data-t3mp-composer-control="${menu}"]`) ?? activeTrigger.current
+          : document.querySelector(`[data-t3mp-composer-control="${menu}"]`) ?? dockAnchorRef.current ?? activeTrigger.current
         const applyCompactSurface = () => {
           if (menu === 'models' || panelRef.current === null) return
           const rootStyle = getComputedStyle(document.documentElement)
@@ -2733,22 +2733,32 @@ window.__ModuleLoader__.load({
         }
         const place = () => {
           const triggerNode = getTriggerNode()
-          const rect = triggerNode?.getBoundingClientRect()
-          if (rect === undefined) return
           const compactMenu = menu !== 'models'
+          const liveRect = triggerNode?.getBoundingClientRect()
+          if (liveRect === undefined) return
+          const rect = liveRect
           const margin = compactMenu ? 8 : PANEL_MARGIN
-          const width = compactMenu ? menu === 'speed' ? 88 : 96 : panelRef.current?.offsetWidth ?? PANEL_WIDTH
+          const width = compactMenu
+            ? panelRef.current?.scrollWidth ?? panelRef.current?.offsetWidth ?? 0
+            : panelRef.current?.offsetWidth ?? PANEL_WIDTH
           const above = rect.top - margin - margin
           const below = window.innerHeight - rect.bottom - margin - margin
-          const fitsAbove = above >= Math.min(panelRef.current?.offsetHeight ?? 360, 360) || above >= below
+          const height = compactMenu ? panelRef.current?.scrollHeight ?? 0 : panelRef.current?.offsetHeight ?? 360
+          const fitsAbove = above >= Math.min(height, 360) || above >= below
           const maxHeight = Math.max(1, fitsAbove ? above : below)
           const center = rect.left + rect.width / 2
           const left = compactMenu
-            ? Math.max(margin, Math.min(center - width / 2, window.innerWidth - width - margin))
+            ? Math.max(margin + width / 2, Math.min(center, window.innerWidth - margin - width / 2))
             : Math.max(PANEL_MARGIN, Math.min(rect.right - width, window.innerWidth - width - PANEL_MARGIN))
-          const top = fitsAbove ? undefined : rect.bottom + margin
-          const bottom = fitsAbove ? window.innerHeight - rect.top + margin : undefined
-          const next = { left, top, bottom, maxHeight, ...(compactMenu ? { width } : {}) }
+          const top = compactMenu
+            ? Math.max(margin + height / 2, Math.min(rect.top + rect.height / 2, window.innerHeight - margin - height / 2))
+            : fitsAbove ? undefined : rect.bottom + margin
+          const bottom = compactMenu ? undefined : fitsAbove ? window.innerHeight - rect.top + margin : undefined
+          const next = compactMenu ? { left: 0, top: 0, maxHeight } : { left, top, bottom, maxHeight }
+          if (compactMenu && panelRef.current) {
+            panelRef.current.style.setProperty('left', `${left}px`, 'important')
+            panelRef.current.style.setProperty('top', `${top}px`, 'important')
+          }
           setMenuPos(previous => previous?.left === next.left && previous.top === next.top
             && previous.bottom === next.bottom && previous.maxHeight === next.maxHeight && previous.width === next.width
             ? previous : next)
@@ -2759,7 +2769,19 @@ window.__ModuleLoader__.load({
           place()
           window.requestAnimationFrame(place)
         })
-        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null
+        const settleTimer = window.setTimeout(place, 50)
+        const compactMenu = menu !== 'models'
+        const syncCompactCenter = () => {
+          if (!compactMenu || !panelRef.current) return
+          const current = getTriggerNode()?.getBoundingClientRect()
+          if (!current) return
+          panelRef.current.style.setProperty('left', `${current.left + current.width / 2}px`, 'important')
+          panelRef.current.style.setProperty('top', `${current.top + current.height / 2}px`, 'important')
+        }
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+          place()
+          syncCompactCenter()
+        }) : null
         if (panelRef.current) observer?.observe(panelRef.current)
         const triggerNode = getTriggerNode()
         if (triggerNode) observer?.observe(triggerNode)
@@ -2767,6 +2789,7 @@ window.__ModuleLoader__.load({
         window.addEventListener('resize', place)
         return () => {
           window.cancelAnimationFrame(frame)
+          window.clearTimeout(settleTimer)
           observer?.disconnect()
           window.removeEventListener('scroll', place, true)
           window.removeEventListener('resize', place)
@@ -3089,7 +3112,7 @@ window.__ModuleLoader__.load({
               choices.map(choice => h('button', {
                 key: choice.value,
                 type: 'button',
-                className: 't3mp-compact-option t3mp-level',
+                className: 't3mp-compact-option',
                 role: 'option',
                 'aria-selected': choice.value === value,
                 'aria-pressed': choice.value === value,
@@ -3112,6 +3135,7 @@ window.__ModuleLoader__.load({
         border: '1px solid var(--dsw-alias-border-l1, #e3e7eb)',
         borderRadius: 13,
         boxShadow: 'var(--dsw-elevation-prominent, 0 5px 20px rgba(21,34,56,.12))',
+        transform: 'translate(-50%, calc(-50% + 33px))',
       } : menuPos ?? { visibility: 'hidden', left: 0, top: 0 }
       const panel = open && h('div', {
         ref: panelRef,
@@ -3166,20 +3190,11 @@ window.__ModuleLoader__.load({
             openMenu(field)
             if (field === 'speed' || field === 'contextWindow') {
               const anchor = event.currentTarget
-              const width = field === 'speed' ? 88 : 96
               const reposition = () => {
                 const rect = anchor.getBoundingClientRect()
-                const height = panelRef.current?.offsetHeight ?? 0
-                const margin = 8
-                const above = rect.top - margin - margin
-                const below = window.innerHeight - rect.bottom - margin - margin
-                const top = above >= height || above >= below ? undefined : rect.bottom + margin
-                const bottom = top === undefined ? window.innerHeight - rect.top + margin : undefined
-                const center = rect.left + rect.width / 2
-                setMenuPos({
-                  left: Math.max(margin, Math.min(center - width / 2, window.innerWidth - width - margin)),
-                  top, bottom, maxHeight: Math.max(1, top === undefined ? above : below), width,
-                })
+                if (!panelRef.current) return
+                panelRef.current.style.setProperty('left', `${rect.left + rect.width / 2}px`, 'important')
+                panelRef.current.style.setProperty('top', `${rect.top + rect.height / 2}px`, 'important')
               }
               window.requestAnimationFrame(() => window.requestAnimationFrame(reposition))
             }
@@ -3332,18 +3347,16 @@ window.__ModuleLoader__.load({
 .t3mp-panel:focus { outline: none; }
 .t3mp-panel button { font-family: inherit; }
 .t3mp-panel[data-menu="speed"], .t3mp-panel[data-menu="contextWindow"] {
-  width: auto; min-width: 0; max-width: calc(100vw - 16px); padding: 6px;
+  width: max-content; min-width: 0; max-width: calc(100vw - 16px); padding: 6px;
   border: 1px solid var(--dsw-alias-border-l1) !important; border-radius: 13px;
   background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, var(--dsw-alias-bg-layer-2)) !important;
   box-shadow: var(--dsw-elevation-prominent) !important;
 }
-.t3mp-panel[data-menu="speed"] { min-width: 88px; }
-.t3mp-panel[data-menu="contextWindow"] { min-width: 96px; }
 .t3mp-panel[data-menu="speed"] .t3mp-main,
 .t3mp-panel[data-menu="contextWindow"] .t3mp-main { overflow: visible; flex: none; }
-.t3mp-compact-menu { display: grid; gap: 2px; width: 100%; }
+.t3mp-compact-menu { display: grid; gap: 2px; width: max-content; min-width: 0; }
 .t3mp-compact-option {
-  display: flex; align-items: center; justify-content: center; width: 100%; height: 29px;
+  display: flex; align-items: center; justify-content: center; width: max-content; height: 29px;
   padding: 0 8px; border-radius: 7px; color: var(--dsw-alias-label-secondary);
   background: transparent; font-size: 12.5px; white-space: nowrap;
 }
