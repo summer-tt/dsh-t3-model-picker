@@ -1627,8 +1627,14 @@ window.__ModuleLoader__.load({
       return icon(h('path', { d: 'm6 9 6 6 6-6' }), props)
     }
 
-    function ReasoningIcon() {
-      return icon(h('path', { d: 'M8 4.5a4 4 0 0 1 6.5 3.1c0 1.8-.9 2.6-2 3.6-.8.7-1.5 1.3-1.5 2.3M9.5 17h5M10 20h4' }), { className: 't3mp-effort-icon' })
+    function EffortGlyph({ level = 0 }) {
+      const active = Math.max(0, Math.min(6, Number(level) || 0))
+      return h('span', { className: 't3mp-effort-glyph t3mp-effort-icon', 'aria-hidden': true },
+        Array.from({ length: 6 }, (_, index) => h('i', {
+          key: index,
+          className: index < active ? 't3mp-effort-bar t3mp-effort-bar-active' : 't3mp-effort-bar',
+        })),
+      )
     }
 
     function CopyIcon() {
@@ -1736,13 +1742,6 @@ window.__ModuleLoader__.load({
       if (!validTokens(tokens)) return ''
       if (tokens % 1000000 === 0) return `${tokens / 1000000}M`
       return tokens % 1000 === 0 ? `${tokens / 1000}K` : String(tokens)
-    }
-
-    function modelCapabilityText(model) {
-      const values = []
-      if (model.reasoning?.efforts?.length) values.push(`Reasoning · ${model.reasoning.efforts.length}`)
-      if (validTokens(model.contextWindow)) values.push(compactTokens(model.contextWindow))
-      return values.join(' · ')
     }
 
     function qualifiedModelId(provider, model) {
@@ -2260,6 +2259,7 @@ window.__ModuleLoader__.load({
       const effortLabel = reasoning === undefined || options.effort.length === 0 ? undefined
         : effectiveEffort === undefined ? t('effort.providerDefault')
         : reasoning.efforts.find(level => level.id === effectiveEffort)?.name ?? effectiveEffort
+      const effortLevel = Math.max(0, options.effort.findIndex(option => option.value === effectiveEffort) + 1)
       const useDisplay = confirmed === undefined || entry?.inactive !== undefined
       const shownWindow = revokedDisplay ? undefined : useDisplay && effectiveWindow === undefined ? remoteDisplay?.window : effectiveWindow
       const shownSpeed = revokedDisplay ? undefined : useDisplay && values.speed === undefined ? remoteDisplay?.speed : values.speed
@@ -2288,8 +2288,8 @@ window.__ModuleLoader__.load({
       const matchingLabel = busy ? undefined : cachedLabel
       const modelLabel = waiting
         ? t('trigger.loading')
-        : triggerRow?.model.name ?? matchingLabel?.name
-          ?? (triggerSelection === null ? t('trigger.fallback') : `${triggerSelection.provider}/${triggerSelection.model}`)
+        : triggerSelection === null ? t('trigger.fallback')
+          : qualifiedModelId(triggerSelection.provider, triggerSelection.model)
       const triggerProviderName = triggerRow?.providerName ?? (matchingLabel === undefined ? undefined : triggerSelection?.provider)
       const triggerEffort = busy ? undefined : remoteControls === undefined ? effortLabel : remoteEffort
       useLayoutEffect(() => {
@@ -2790,7 +2790,6 @@ window.__ModuleLoader__.load({
         const modelId = qualifiedModelId(row.provider, row.model.id)
         const copyLabel = t('model.copy', { id: modelId })
         const title = `${modelId} · ${row.model.name}`
-        const capability = modelCapabilityText(row.model)
         return h('div', {
           key: row.key,
           className: ['t3mp-row', isSelected && 't3mp-row-selected',
@@ -2821,15 +2820,17 @@ window.__ModuleLoader__.load({
               h(ProviderLogo, { providerId: row.provider, className: 't3mp-row-provider-glyph' })),
             h('span', { className: 't3mp-row-meta' },
               h('span', { className: 't3mp-row-id', title: modelId }, modelId),
-              h('span', { className: 't3mp-row-copy-separator', 'aria-hidden': true }, '·'),
               h('span', { className: 't3mp-row-name', title: row.model.name }, row.model.name),
-              capability && h('span', { className: 't3mp-row-capabilities' }, capability),
             ),
             row.unavailable ? h('span', { className: 't3mp-badge' }, t('badge.unavailable')) : null,
-            h('span', { className: 't3mp-check-cell' }, isSelected ? h(CheckIcon, { className: 't3mp-check' }) : null),
-            h('span', { className: 't3mp-capacity' }, capacity),
             label !== undefined && h('kbd', { className: 't3mp-kbd', title: t('shortcut.aria', { label }) }, label),
           ),
+          h('button', {
+            type: 'button', className: 't3mp-copy', tabIndex: -1, title: copyLabel, 'aria-label': copyLabel,
+            onClick: event => { event.stopPropagation(); void copy(row) },
+          }, h(CopyIcon)),
+          h('span', { className: 't3mp-capacity' }, capacity),
+          h('span', { className: 't3mp-check-cell' }, isSelected ? h(CheckIcon, { className: 't3mp-check' }) : null),
           h('button', {
             type: 'button', disabled: starDisabled,
             className: `t3mp-star${isFavorite ? ' t3mp-star-on' : ''}${isRecent ? ' t3mp-recent' : ''}`,
@@ -2842,10 +2843,6 @@ window.__ModuleLoader__.load({
           },
             isRecent && icon(h('path', { d: 'M3 5v6h6M3 11a9 9 0 1 1 2 7M12 7v5l3 2' }), { className: 't3mp-clock' }),
             h(StarIcon, { filled: isFavorite, className: 't3mp-star-icon' })),
-          h('button', {
-            type: 'button', className: 't3mp-copy', tabIndex: -1, title: copyLabel, 'aria-label': copyLabel,
-            onClick: () => { void copy(row) },
-          }, h(CopyIcon)),
         )
       }
 
@@ -3049,7 +3046,7 @@ window.__ModuleLoader__.load({
           'aria-label': title, title, 'aria-expanded': expanded, 'aria-haspopup': 'dialog',
           disabled: locked || !canOpen, ...extra, onClick: () => openMenu(field),
         }, field === 'effort'
-          ? h('span', { className: 't3mp-trigger-effort', 'aria-hidden': true }, h(ReasoningIcon))
+          ? h('span', { className: 't3mp-trigger-effort', 'aria-hidden': true }, h(EffortGlyph, { level: effortLevel }))
           : label ?? t(`${field}.row`),
         h(ChevronDownIcon, { className: expanded ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }))
         return button
@@ -3223,45 +3220,53 @@ window.__ModuleLoader__.load({
 }
 
 .t3mp-row {
-  --end: 82px; position: relative; display: flex; align-items: center;
+  --end: 22px; position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 22px 36px 14px 22px; column-gap: 7px; align-items: center;
   border-radius: 8px; color: var(--dsw-alias-label-primary);
 }
 .t3mp-row-active, .t3mp-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .t3mp-pick {
-  display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 34px;
-  color: inherit; padding: 3px 28px 3px 8px; border: 0; border-radius: inherit;
+  grid-column: 1; display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 34px;
+  color: inherit; padding: 3px 4px 3px 8px; border: 0; border-radius: inherit;
   background: transparent; text-align: left; cursor: pointer;
 }
 .t3mp-pick:disabled { opacity: .55; cursor: not-allowed; }
-.t3mp-row-meta { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; min-width: 0; column-gap: 6px; row-gap: 1px; }
+.t3mp-row-meta { display: flex; flex: 1 1 auto; align-items: center; min-width: 0; }
 .t3mp-row-id, .t3mp-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 17px; letter-spacing: -.12px; }
-.t3mp-row-id { flex: 0 1 auto; font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace); font-weight: 600; }
-.t3mp-row-name { flex: 0 1 auto; max-width: 46%; color: var(--dsw-alias-label-secondary); font-weight: 400; }
-.t3mp-row-copy-separator { flex: none; color: var(--dsw-alias-label-tertiary); }
-.t3mp-row-capabilities { flex-basis: 100%; min-width: 0; overflow: hidden; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.t3mp-row-id { flex: 1 1 auto; font-family: inherit; font-weight: 500; }
+.t3mp-row-name, .t3mp-row-copy-separator, .t3mp-row-capabilities { display: none; }
 .t3mp-row-provider { display: inline-flex; flex: none; color: var(--dsw-alias-label-secondary); }
 .t3mp-row-provider-glyph { width: 15px; height: 15px; }
-.t3mp-check-cell { width: 14px; display: inline-flex; flex: none; margin-left: 14px; }
+.t3mp-check-cell { grid-column: 4; width: 14px; display: inline-flex; }
 .t3mp-check { width: 14px; height: 14px; }
-.t3mp-capacity, .t3mp-kbd { width: 36px; flex: none; text-align: right; white-space: nowrap; font: inherit; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-tertiary); }
+.t3mp-capacity { grid-column: 3; width: 36px; text-align: right; white-space: nowrap; font: inherit; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-tertiary); }
+.t3mp-kbd { width: 36px; flex: none; text-align: right; white-space: nowrap; font: inherit; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--dsw-alias-label-tertiary); }
 .t3mp-kbd { display: none; }
 .t3mp-star, .t3mp-copy {
-  position: absolute; display: inline-flex; align-items: center; justify-content: center;
+  position: static; display: inline-flex; align-items: center; justify-content: center;
   padding: 0; width: 22px; height: 26px; border: 0; background: transparent; border-radius: 6px;
   color: var(--dsw-alias-label-tertiary); cursor: pointer;
 }
-.t3mp-star { right: var(--end); opacity: 0; }
+.t3mp-star { grid-column: 5; opacity: 0; }
 .t3mp-star:disabled { cursor: default; }
 .t3mp-star-icon, .t3mp-clock { width: 12px; height: 12px; stroke-width: 1.7; }
 .t3mp-star-on, .t3mp-recent { opacity: .8; }
-.t3mp-star:not(:is(:focus-visible, :hover)) .t3mp-star-icon { fill: none; }
+.t3mp-star:not(.t3mp-star-on):not(:is(:focus-visible, :hover)) .t3mp-star-icon { fill: none; }
+.t3mp-star-on .t3mp-star-icon { fill: currentColor; }
 .t3mp-recent:not(:is(:focus-visible, :hover)) .t3mp-star-icon, .t3mp-recent:is(:focus-visible, :hover) .t3mp-clock { display: none; }
 .t3mp-row:hover .t3mp-star, .t3mp-star:focus-visible { opacity: 1; }
 .t3mp-star:enabled:hover, .t3mp-copy:hover { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
 /* Only a pointer hovering this row reveals copy. Selection and keyboard
    navigation keep the same column widths without leaving an invisible hit target. */
-.t3mp-copy { right: 1px; visibility: hidden; pointer-events: none; }
+.t3mp-copy { grid-column: 2; visibility: hidden; pointer-events: none; }
 .t3mp-copy svg { width: 14px; height: 14px; }
+.t3mp-effort-glyph { display: inline-flex; align-items: flex-end; justify-content: center; gap: 2px; width: 16px; height: 16px; }
+.t3mp-effort-bar { display: block; width: 2px; height: 5px; border-radius: 2px; background: currentColor; opacity: .24; }
+.t3mp-effort-bar:nth-child(2) { height: 7px; }
+.t3mp-effort-bar:nth-child(3) { height: 9px; }
+.t3mp-effort-bar:nth-child(4) { height: 11px; }
+.t3mp-effort-bar:nth-child(5) { height: 13px; }
+.t3mp-effort-bar:nth-child(6) { height: 15px; }
+.t3mp-effort-bar-active { opacity: 1; }
 .t3mp-touch-hint { display: none; }
 @media (any-hover: hover) {
   .t3mp-row:hover .t3mp-copy { visibility: visible; pointer-events: auto; }

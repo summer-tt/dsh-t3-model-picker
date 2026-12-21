@@ -483,6 +483,9 @@ try {
   }
   await openModel()
   assert.equal(await panel.getAttribute('aria-label'), 'Model picker')
+  assert.equal(await page.locator('.t3mp-trigger-label').textContent(), `${provider}/${model}`)
+  assert.equal(await page.locator('.t3mp-effort-trigger .t3mp-effort-bar').count(), 6)
+  assert.equal(await page.locator('.t3mp-effort-trigger .t3mp-chevron').count(), 1)
   assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed], .t3mp-speed-trigger, .t3mp-window-trigger').count(), 0)
   assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 1)
   assert.ok(await panel.getByRole('switch', { name: 'Agent Teams' }).isVisible())
@@ -497,6 +500,10 @@ try {
   assert.ok(bounds.x >= 0 && bounds.y >= 0 && bounds.x + bounds.width <= 320 && bounds.y + bounds.height <= 244)
   const listHeight = (await panel.locator('.t3mp-list').boundingBox()).height
   assert.ok(listHeight >= 56, `Model list is only ${listHeight}px high at 320x244`)
+  const rows = page.locator('.t3mp-row')
+  assert.equal(await rows.count(), await rows.locator('.t3mp-star').count())
+  const copyColumns = await rows.locator('.t3mp-copy').evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().x)))
+  assert.ok(copyColumns.every(x => x === copyColumns[0]))
   await team.scrollIntoViewIfNeeded()
   const teamBounds = await team.boundingBox()
   assert.ok(teamBounds.y >= 0 && teamBounds.y + teamBounds.height <= 244)
@@ -952,6 +959,7 @@ try {
   const switchSession = `${sessionB}-optimistic-switch`
   const renderSwitch = running => page.evaluate(([id, active]) => window.fixture.render(id, active), [switchSession, running])
   const triggerLabel = () => page.locator('.t3mp-trigger .t3mp-trigger-label')
+  const triggerModelId = value => `${provider}/${value}`
   const rowFor = name => panel.locator('[data-t3mp-row]').filter({ hasText: name })
   const sendSwitch = () => page.evaluate(id => window.fixture.send(id), switchSession)
   const sendOk = () => page.evaluate(() => window.lastSend.then(value => value.ok))
@@ -967,7 +975,7 @@ try {
   })
   const waitSelect = count => page.waitForFunction(n => window.fixture.selects.length >= n, count)
   const waitLabel = value => page.waitForFunction(text =>
-    document.querySelector('.t3mp-trigger .t3mp-trigger-label')?.textContent === text, value)
+    document.querySelector('.t3mp-trigger .t3mp-trigger-label')?.textContent === text, triggerModelId(value))
   const clearNotices = async () => { while (await notice.count()) await notice.first().click() }
   const pick = async name => {
     await openModel()
@@ -1027,7 +1035,7 @@ try {
     await page.evaluate(() => window.fixture.releaseSelect())
      await renderSwitch(false)
     await triggerLabel().waitFor()
-    assert.equal(await triggerLabel().textContent(), model)
+    assert.equal(await triggerLabel().textContent(), triggerModelId(model))
     await resetCounters()
     const targetReadsStart = gets(key(switchSession, otherModel)).length
 
@@ -1050,7 +1058,7 @@ try {
     await page.evaluate(() => window.fixture.releaseSelect())
     assert.equal(await sendOk(), true)
     assert.deepEqual(await switchCounts(), [1, 0])
-    assert.equal(await triggerLabel().textContent(), otherModel)
+    assert.equal(await triggerLabel().textContent(), triggerModelId(otherModel))
 
     // 4) A failing switch abandons the in-flight request, rolls the label back and
     //    notifies; a later request recovers instead of staying blocked forever.
@@ -1067,7 +1075,7 @@ try {
     assert.equal(await sendOk(), false)
     assert.deepEqual(await switchCounts(), [0, 1])
     await notice.filter({ hasText: /switch rejected/ }).waitFor()
-    assert.equal(await triggerLabel().textContent(), otherModel)
+    assert.equal(await triggerLabel().textContent(), triggerModelId(otherModel))
     await page.evaluate(() => window.fixture.failSelect(undefined))
     await sendSwitch()
     assert.equal(await sendOk(), true)
@@ -1081,7 +1089,7 @@ try {
     await pick(model)
     await waitLabel(model)
     await notice.filter({ hasText: /Request timed out/ }).waitFor()
-    assert.equal(await triggerLabel().textContent(), otherModel)
+    assert.equal(await triggerLabel().textContent(), triggerModelId(otherModel))
     await sendSwitch()
     assert.equal(await sendOk(), true)
     assert.equal((await switchCounts())[0], 1)
@@ -1106,7 +1114,7 @@ try {
     await closePicker()
   }
   await page.evaluate(sessionId => window.fixture.render(sessionId, false, true), remoteSession)
-  await page.waitForFunction(name => document.querySelector('.t3mp-trigger-label')?.textContent === name, model)
+  await page.waitForFunction(name => document.querySelector('.t3mp-trigger-label')?.textContent === name, triggerModelId(model))
   assert.equal(gets(remoteKey).length, 0, 'a display-only Host default must not request controls')
   await project('zr~8765dcba~magpie')
   await page.waitForFunction(() => document.querySelector('.t3mp-trigger-label')?.textContent === 'Select model')
@@ -1378,9 +1386,11 @@ try {
    const side = page.locator('[data-composer="side"]')
    await page.evaluate(id => window.fixture.render(id, false, true, undefined, 'open', [
      { composerId: 'main', locked: false }, { composerId: 'side', locked: true },
-   ]), docked)
+    ]), docked)
    for (const composer of [main, side]) {
      const card = composer.locator('[data-composer-card]')
+     await card.locator('.t3mp-trigger').waitFor()
+     await card.locator('.t3mp-effort-trigger').waitFor()
      assert.equal(await card.locator('.t3mp-trigger, .t3mp-effort-trigger').count(), 2)
      assert.equal(await card.locator('.t3mp-speed-trigger, .t3mp-window-trigger').count(), 0)
      assert.equal(await card.locator('[data-t3mp-speed], [data-t3mp-window]').count(), 0)

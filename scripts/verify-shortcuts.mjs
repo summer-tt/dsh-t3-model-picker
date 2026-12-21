@@ -96,6 +96,11 @@ const GROUPS = [
 ]
 
 const CURRENT = { provider: 'deepseek', model: 'deepseek-reasoner', reasoningEffort: 'medium' }
+const displayModelId = value => {
+  const match = GROUPS.flatMap(group => group.models.map(item => ({ provider: group.id, model: item })))
+    .find(({ model }) => model.name === value)
+  return match === undefined ? value : `${match.provider}/${match.model.id}`
+}
 
 /** Boot a page, load the real client half, and hand back what a check needs. */
 async function boot({ platform, handleHostRequest, handleControlsRequest, connection = false, clientSource, addresses = new Map(), selectChild, directoryFor }) {
@@ -406,7 +411,7 @@ async function main() {
   const triggerEffort = () => mac.controlTrigger('effort')
   check('the closed composer exposes the effort icon with an accessible current value', triggerEffort()?.querySelector('.t3mp-effort-icon') !== null
     && triggerEffort()?.getAttribute('aria-label')?.includes('Medium')
-    && mac.triggers()[0].textContent === 'DeepSeek Reasoner')
+    && mac.triggers()[0].textContent === 'deepseek/deepseek-reasoner')
 
   const directory = createStore({ status: 'ready', groups: GROUPS, current: CURRENT, failures: [], error: null })
   await mac.render(1, { directory })
@@ -960,14 +965,14 @@ async function checkSessionRouting() {
     await app.showMenu('models')
     await pick('DeepSeek Chat')
     check('a receipt from another Host cannot change a child selection',
-      query('.t3mp-trigger-label').textContent === 'DeepSeek Reasoner')
+      query('.t3mp-trigger-label').textContent === 'deepseek/deepseek-reasoner')
     check('an unconfirmed remote selection never enters recent models', row('DeepSeek Reasoner').querySelector('.t3mp-clock')
       && !row('DeepSeek Chat').querySelector('.t3mp-clock'))
     forgedReceipt = false
     await pick('DeepSeek Chat')
     const rpc = childCalls.at(-1)
     check('remote children route their virtual id and virtual provider through the subagent RPC',
-      childCalls.length === 3 && query('.t3mp-trigger-label').textContent === 'DeepSeek Chat'
+      childCalls.length === 3 && query('.t3mp-trigger-label').textContent === 'deepseek/deepseek-chat'
       && rpc?.request.childSessionId === remoteId && rpc.request.provider === 'zr~1234abcd~deepseek'
       && rpc.request.model === 'deepseek-chat' && rpc.signal instanceof AbortSignal
       && !app.hostRequests.some(request => request.operation.startsWith('select')))
@@ -1286,7 +1291,7 @@ async function checkHostScopedPickers() {
   const row = model => [...app.window.document.querySelectorAll('.t3mp-row')].find(node =>
     node.querySelector('.t3mp-row-name')?.textContent === model)
   const pick = model => app.click(row(model).querySelector('[data-t3mp-row]'))
-  const trigger = () => app.triggers()[0].querySelector('.t3mp-trigger-label')?.textContent
+  const trigger = () => displayModelId(app.triggers()[0].querySelector('.t3mp-trigger-label')?.textContent)
   const projection = createStore({ next: null, lastUsed: null })
   const props = {
     sessionId, composerId,
@@ -1301,11 +1306,11 @@ async function checkHostScopedPickers() {
     await app.render(1, { directory: createStore({ status: 'ready', groups: localGroups, current: CURRENT, failures: [], error: null }) })
     await app.click(app.triggers()[0])
     check('the local picker filters the virtual group while keeping the local default',
-      query('[data-t3mp-rail^="zr~"]') === null && trigger() === 'DeepSeek Reasoner')
+       query('[data-t3mp-rail^="zr~"]') === null && trigger() === 'deepseek/deepseek-reasoner')
     const beforeRemote = app.apiCalls.length
     await app.render(1, props)
     check('a blank remote Session shows its own catalog default, including its explicit effort',
-      trigger() === 'DeepSeek Reasoner' && query('.t3mp-effort-trigger')?.getAttribute('aria-label')?.includes('High'))
+      trigger() === 'deepseek/deepseek-reasoner' && query('.t3mp-effort-trigger')?.getAttribute('aria-label')?.includes('High'))
     await open()
     check('the remote list has only the original provider and target favorites',
       query('[data-t3mp-rail="deepseek"]')?.getAttribute('aria-label') === 'deepseek' && query('[data-t3mp-rail="openai"]') === null
@@ -1334,10 +1339,10 @@ async function checkHostScopedPickers() {
     await app.act(async () => { blockSelect.resolve(); await send })
     blockSelect = undefined
     check('a confirmed selection releases the prompt and updates the trigger', app.sends[0] === sessionId
-      && trigger() === 'DeepSeek Chat')
+      && trigger() === 'deepseek/deepseek-chat')
     await open()
     await app.act(() => projection.setSnapshot({ next: { ...first, provider: `zr~${hostId}~deepseek`, reasoningEffort: 'high' } }))
-    check('same-Host projected selection decodes without changing the projection', trigger() === 'DeepSeek Reasoner'
+     check('same-Host projected selection decodes without changing the projection', trigger() === 'deepseek/deepseek-reasoner'
       && query('.t3mp-effort-trigger')?.getAttribute('aria-label')?.includes('High')
       && projection.getSnapshot().next.provider === `zr~${hostId}~deepseek`)
     blockSelect = Promise.withResolvers()
@@ -1373,7 +1378,7 @@ async function checkHostScopedPickers() {
     await app.act(() => { blockSelect.resolve() })
     check('an offline Host shows errors without loading catalog or favorites from this Host',
       query('.t3mp-panel')?.textContent.includes('remote-offline') && query('[data-t3mp-rail="deepseek"]') === null
-        && trigger() !== 'DeepSeek Chat')
+        && trigger() !== 'deepseek/deepseek-chat')
 
     const openerRef = { current: null }
     const choices = []
@@ -1388,7 +1393,7 @@ async function checkHostScopedPickers() {
       query('[data-t3mp-rail=""]')?.getAttribute('aria-pressed') === 'true'
       && query('[data-t3mp-rail="deepseek"]')?.getAttribute('aria-pressed') === 'false')
     check('DraftPicker opens the same panel and displays its Host default',
-      trigger() === 'DeepSeek Reasoner' && row('DeepSeek Chat') !== undefined)
+      trigger() === 'deepseek/deepseek-reasoner' && row('DeepSeek Chat') !== undefined)
     await app.click(row('DeepSeek Chat').querySelector('.t3mp-star'))
     check('DraftPicker forwards a scoped favorite intent', stars[0]?.provider === 'deepseek'
       && stars[0]?.model === next.model && stars[0]?.favorite === true)
@@ -1495,7 +1500,7 @@ async function checkHostScopedPickers() {
       modelControlSelection: { speed: 'ultrafast', contextWindow: 272000 } })
     await app.act(async () => { openerRef.current() })
     check('the unsupported draft model has no slider rows or trigger indicators',
-      trigger() === 'DeepSeek Chat' && query('[data-t3mp-control]') === null
+      trigger() === 'deepseek/deepseek-chat' && query('[data-t3mp-control]') === null
       && query('.t3mp-control-trigger, [data-t3mp-speed], [data-t3mp-window], .t3mp-trigger-effort') === null)
     check('draft edits and model changes make no bound API, directory, or prompt calls',
       controlEdits.length === 2 && [app.apiCalls.length, app.directoryCalls.length, app.sends.length]
@@ -1627,7 +1632,7 @@ async function checkRemoteControlsDisplayCache() {
   const close = async () => { await app.closeMenu(); await settle() }
   const isShown = label => {
     const state = shown()
-    return state.label === label && state.window === null && state.speed === null
+    return displayModelId(state.label) === displayModelId(label) && state.window === null && state.speed === null
   }
   const detail = () => JSON.stringify(shown())
 
@@ -2021,8 +2026,8 @@ async function checkRemoteTriggerPresentation(clientSource) {
   const equalVisit = (settled, initial, ...updates) => updates.every(frame => same(frame.snapshot, initial.snapshot))
     && same(initial.presentation, settled.presentation)
   const shows = ({ snapshot }, model, effort) => baseline
-    ? snapshot.text === `${model}${effort ?? ''}`
-    : snapshot.text === model && (effort === undefined || snapshot.effort?.includes(effort))
+    ? snapshot.text === `${displayModelId(model)}${effort ?? ''}`
+    : snapshot.text === displayModelId(model) && (effort === undefined || snapshot.effort?.includes(effort))
       && snapshot.window === null && snapshot.speed === null
   // A batch GET can confirm a different effort than the selection projection.
   const projectedA = { ...CURRENT, reasoningEffort: 'low' }
@@ -2041,8 +2046,8 @@ async function checkRemoteTriggerPresentation(clientSource) {
     frame('A cold, catalog and projection')
     await answerControls(sessionA, CURRENT, 500000, 'fast')
     const settledA = frame('A primed, all responses')
-    check('catalog, projection and live controls keep the composer trigger compact', shows(settledA, 'DeepSeek Reasoner', 'Medium')
-      && settledA.snapshot.aria === 'Select model, current DeepSeek Reasoner, reasoning effort Medium · deepseek')
+      check('catalog, projection and live controls keep the composer trigger compact', shows(settledA, 'DeepSeek Reasoner', 'Medium')
+       && settledA.snapshot.aria === 'Select model, current deepseek/deepseek-reasoner, reasoning effort Medium · deepseek')
 
     await mount(sessionB)
     const coldB = frame('B cold, A primed')
@@ -2054,7 +2059,7 @@ async function checkRemoteTriggerPresentation(clientSource) {
     await answerCatalog(sessionB)
     await answerControls(sessionB, other, 272000, 'ultrafast')
     const settledB = frame('B primed, all responses')
-    check('B has its own confirmed model and controls', shows(settledB, 'DeepSeek Chat', undefined, '272K', 'ultrafast'))
+     check('B has its own confirmed model and controls', shows(settledB, 'DeepSeek Chat', undefined, '272K', 'ultrafast'))
 
     await project(sessionA, undefined)
     await app.rebind(sessionA)
@@ -2112,21 +2117,21 @@ async function checkRemoteTriggerPresentation(clientSource) {
     await project(sessionA, high)
     const changedEffort = frame('A effort changes to High, controls held')
     check('an explicit effort change replaces Medium and retains same-model indicators',
-      shows(changedEffort, 'DeepSeek Reasoner', 'High', '500K', 'fast') && changedEffort.snapshot.aria.includes('reasoning effort High')
+       shows(changedEffort, 'DeepSeek Reasoner', 'High', '500K', 'fast') && changedEffort.snapshot.aria.includes('reasoning effort High')
       && changedEffort.snapshot.button === beforeControls.snapshot.button
       && same(changedEffort.snapshot.controlIds, beforeControls.snapshot.controlIds)
       && same(changedEffort.snapshot.childIds, beforeControls.snapshot.childIds))
     await project(sessionA, other)
     const changedModel = frame('A model changes to Chat, both reads held')
     check('a real model change immediately drops the previous model’s effort and controls',
-      shows(changedModel, 'DeepSeek Chat') && changedModel.snapshot.aria === 'Select model, current DeepSeek Chat · deepseek'
+       shows(changedModel, 'DeepSeek Chat') && changedModel.snapshot.aria === 'Select model, current deepseek/deepseek-chat · deepseek'
       && changedModel.snapshot.button === beforeCatalog.snapshot.button)
     await answerControls(sessionA, other, 272000, 'ultrafast')
     const afterModelControls = frame('A new model’s controls arrive first')
     await answerControls(sessionA, CURRENT, 500000, 'fast', staleControls)
     const afterStaleControls = frame('A previous model’s controls arrive last')
     check('the late controls answer for the old model cannot change any part of the new trigger',
-      shows(afterModelControls, 'DeepSeek Chat', undefined, '272K', 'ultrafast') && same(afterStaleControls.snapshot, afterModelControls.snapshot))
+       shows(afterModelControls, 'DeepSeek Chat', undefined, '272K', 'ultrafast') && same(afterStaleControls.snapshot, afterModelControls.snapshot))
 
     // Revoke authorization while warm, with a same-address GET already in flight.
     await project(sessionA, undefined)
@@ -2140,7 +2145,7 @@ async function checkRemoteTriggerPresentation(clientSource) {
     await answerControls(sessionA, other, 272000, 'ultrafast')
     const rejectedAfterControls = frame('A authorization rejected, delayed controls arrive')
     check('authorization rejection removes retained presentation and fences the pending GET',
-      shows(beforeRevocation, 'DeepSeek Chat', undefined, '272K', 'ultrafast') && shows(rejected, 'deepseek/deepseek-chat')
+       shows(beforeRevocation, 'DeepSeek Chat', undefined, '272K', 'ultrafast') && shows(rejected, 'deepseek/deepseek-chat')
       && rejected.snapshot.aria === 'Select model, current deepseek/deepseek-chat'
       && same(rejectedAfterControls.snapshot, rejected.snapshot))
     await project(sessionA, undefined)
