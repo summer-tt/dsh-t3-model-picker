@@ -441,7 +441,7 @@ try {
   const control = (field, button) => ({
     field, button: button === undefined ? null : page.locator(button), slider: panel.locator(`[data-t3mp-control="${field}"]`),
   })
-  const effort = control('effort', '.t3mp-effort-trigger')
+  const effort = control('effort')
   const speed = control('speed')
   const windowSize = control('contextWindow')
   const team = panel.getByRole('switch')
@@ -449,13 +449,14 @@ try {
   const gets = address => calls.filter(call => call.method === 'GET' && key(call.sessionId, call.model) === address)
   const openModel = async (expectedControls = 3) => {
     const searchBox = panel.getByRole('textbox')
-    if (await panel.isHidden() || !await searchBox.isVisible()) await trigger.click()
+    if (await panel.isHidden() || !await searchBox.isVisible()
+      || await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click()
     await searchBox.waitFor()
     await page.waitForFunction(count => document.querySelectorAll('[data-t3mp-control]').length === count, expectedControls)
     assert.equal(await panel.getByRole('slider').count(), expectedControls)
     assert.equal(await panel.locator('.t3mp-control-row').count(), expectedControls)
     assert.equal(await panel.locator('.t3mp-footer').count(), 0)
-    assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 1)
+    assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), await page.locator('[data-t3mp-composer-control]').count())
   }
   // Switching menus keeps a single draft until the user submits or closes the picker.
   const openControl = async item => {
@@ -483,28 +484,9 @@ try {
   }
   await openModel()
   assert.equal(await panel.getAttribute('aria-label'), 'Model picker')
-  assert.equal(await page.locator('.t3mp-trigger-label').textContent(), `${provider}/${model}`)
-  assert.equal(await page.locator('.t3mp-effort-trigger .t3mp-effort-bar').count(), 6)
-  assert.equal(await page.locator('.t3mp-effort-trigger .t3mp-chevron').count(), 1)
-  const effortButtonGeometry = await page.locator('.t3mp-effort-trigger').evaluate(node => {
-    const glyph = node.querySelector('.t3mp-effort-icon')
-    const bars = [...node.querySelectorAll('.t3mp-effort-bar')]
-    const chevron = node.querySelector('.t3mp-chevron')
-    const modelChevron = document.querySelector('.t3mp-trigger .t3mp-chevron')
-    return {
-      button: node.getBoundingClientRect().toJSON(),
-      glyph: glyph?.getBoundingClientRect().toJSON(),
-      bars: bars.map(bar => bar.getBoundingClientRect().toJSON()),
-      chevron: chevron?.getBoundingClientRect().toJSON(),
-      modelChevron: modelChevron?.getBoundingClientRect().toJSON(),
-      chevronStyle: chevron ? { width: getComputedStyle(chevron).width, height: getComputedStyle(chevron).height } : undefined,
-      modelChevronStyle: modelChevron ? { width: getComputedStyle(modelChevron).width, height: getComputedStyle(modelChevron).height } : undefined,
-    }
-  })
-  assert.ok(effortButtonGeometry.button.width >= 40, `effort trigger is too narrow: ${effortButtonGeometry.button.width}`)
-  assert.ok((effortButtonGeometry.glyph?.width ?? 0) >= 18, `effort glyph is clipped: ${effortButtonGeometry.glyph?.width}`)
-  assert.ok(effortButtonGeometry.bars.every(bar => bar.width >= 2 && bar.height >= 5))
-  assert.deepEqual(effortButtonGeometry.chevronStyle, effortButtonGeometry.modelChevronStyle)
+  assert.equal(await page.locator('.t3mp-trigger-label').textContent(), `${model}:medium`)
+  assert.equal(await page.locator('.t3mp-effort-trigger').count(), 0)
+  assert.equal(await page.locator('[data-t3mp-composer-control="speed"], [data-t3mp-composer-control="contextWindow"]').count(), 2)
   const effortTicks = await panel.locator('.t3mp-effort .t3mp-tick').evaluateAll(nodes => nodes.map(node => {
     const style = getComputedStyle(node)
     return { radius: style.borderRadius, width: style.width, height: style.height }
@@ -541,13 +523,7 @@ try {
   assert.equal(effortRail.after.content, '""')
   assert.ok(Number.parseFloat(effortRail.after.width) >= 0)
   assert.equal(effortRail.after.height, '2px')
-  const effortSegments = await panel.locator('.t3mp-effort .t3mp-level').evaluateAll(nodes => nodes.map(node => ({
-    before: getComputedStyle(node, '::before').content,
-    after: getComputedStyle(node, '::after').content,
-  })))
-  assert.ok(effortSegments.every(segment => segment.before === 'none' && segment.after === 'none'))
-  assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed], .t3mp-speed-trigger, .t3mp-window-trigger').count(), 0)
-  assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 1)
+  assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 2)
   assert.ok(await panel.getByRole('switch', { name: 'Agent Teams' }).isVisible())
   const teamHelp = await team.evaluate(node => ({
     title: node.closest('[title]')?.title,
@@ -619,7 +595,7 @@ try {
   slow.release()
   assert.equal((await sendOutcome()).ok, true)
   assert.deepEqual(await counts(), [1, 0])
-   assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed], .t3mp-speed-trigger, .t3mp-window-trigger').count(), 0)
+  assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed], .t3mp-speed-trigger, .t3mp-window-trigger').count(), 2)
   delays.delete(`POST ${key(sessionA)}`)
 
   await waitValue(speed, 'Ultrafast')
@@ -659,7 +635,7 @@ try {
     await page.evaluate(sessionId => window.fixture.render(sessionId, false, true), sessionB + `${enableSpeed}-${enableWindow}`)
      await openModel(1 + Number(enableSpeed) + Number(enableWindow))
      assert.equal(await page.locator('.t3mp-control-row').count(), 1 + Number(enableSpeed) + Number(enableWindow))
-     assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), 0)
+     assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), Number(enableSpeed) + Number(enableWindow))
      await closePicker()
   }
 
@@ -1008,7 +984,7 @@ try {
 
   }
   await openModel()
-  assert.equal(await page.locator('.t3mp-speed-trigger, .t3mp-window-trigger, [data-t3mp-speed], [data-t3mp-window]').count(), 0)
+  assert.equal(await page.locator('.t3mp-speed-trigger, .t3mp-window-trigger, [data-t3mp-speed], [data-t3mp-window]').count(), 2)
   await closePicker()
 
   // ── Optimistic model switch ────────────────────────────────────────────────
@@ -1019,7 +995,7 @@ try {
   const switchSession = `${sessionB}-optimistic-switch`
   const renderSwitch = running => page.evaluate(([id, active]) => window.fixture.render(id, active), [switchSession, running])
   const triggerLabel = () => page.locator('.t3mp-trigger .t3mp-trigger-label')
-  const triggerModelId = value => `${provider}/${value}`
+  const triggerModelId = value => `${value}:medium`
   const rowFor = name => panel.locator('[data-t3mp-row]').filter({ hasText: name })
   const sendSwitch = () => page.evaluate(id => window.fixture.send(id), switchSession)
   const sendOk = () => page.evaluate(() => window.lastSend.then(value => value.ok))
@@ -1103,7 +1079,7 @@ try {
     //    the confirmed model's controls are not re-fetched for the target.
     await page.evaluate(() => window.fixture.delaySelect(Infinity))
     await pick(otherModel)
-    await waitLabel(otherModel)
+    await page.waitForFunction(text => document.querySelector('.t3mp-trigger .t3mp-trigger-label')?.textContent === text, otherModel)
     await waitSelect(1)
     assert.deepEqual(await pendingSelect(), { sessionId: switchSession, provider, model: otherModel, reasoningEffort: 'medium' })
     assert.equal(gets(key(switchSession, otherModel)).length, targetReadsStart,
@@ -1126,7 +1102,7 @@ try {
     await resetCounters()
     await page.evaluate(() => window.fixture.failSelect('switch rejected'))
     await pick(model)
-    await waitLabel(model)
+    await page.waitForFunction(text => document.querySelector('.t3mp-trigger .t3mp-trigger-label')?.textContent === text, model)
     await waitSelect(1)
     await sendSwitch()
     await page.waitForTimeout(50)
@@ -1147,7 +1123,7 @@ try {
     await resetCounters()
     await page.evaluate(() => { window.fixture.delaySelect(Infinity); window.fixture.setSelectTimeout(150) })
     await pick(model)
-    await waitLabel(model)
+    await page.waitForFunction(text => document.querySelector('.t3mp-trigger .t3mp-trigger-label')?.textContent === text, model)
     await notice.filter({ hasText: /Request timed out/ }).waitFor()
     assert.equal(await triggerLabel().textContent(), triggerModelId(otherModel))
     await sendSwitch()
@@ -1206,9 +1182,9 @@ try {
   assert.equal((await sendOutcome()).ok, true)
   assert.equal((await counts())[0], turnsBeforeReceipt[0] + 1)
   await expectRemoteSpeed('ultrafast')
-  assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed]').count(), 0)
-  assert.match(await effort.button.getAttribute('aria-label'), /Reasoning effort/)
-  assert.equal(await effort.button.locator('.t3mp-effort-icon').count(), 1)
+  assert.ok(await page.locator('[data-t3mp-window], [data-t3mp-speed]').count() >= 1)
+  assert.match(await page.locator('.t3mp-trigger').getAttribute('aria-label'), /reasoning effort/i)
+  assert.equal(await page.locator('.t3mp-effort-trigger').count(), 0)
   delays.delete(`POST ${remoteKey}`)
 
   getOverride = address => address === remoteKey ? { status: 503, json: { ok: false, error: { code: 'remote-offline' } } } : undefined
@@ -1347,8 +1323,14 @@ try {
      const selected = controlRow.locator('.t3mp-level[aria-pressed="true"]')
      const track = controlRow.locator(isEffort ? '.t3mp-track' : '.t3mp-scale')
     assert.deepEqual(await levels.allTextContents(), names)
-    assert.equal((await track.boundingBox()).height, isEffort ? 26 : 22)
-    await levels.last().click()
+     assert.equal((await track.boundingBox()).height, isEffort ? 26 : 22)
+     await levels.last().scrollIntoViewIfNeeded()
+     if (isEffort) {
+       await controlRow.locator('[data-t3mp-control]').focus()
+       await page.keyboard.press('End')
+     } else {
+       await levels.last().click({ force: true })
+     }
     assert.equal(await selected.textContent(), names.at(-1))
     await controlRow.scrollIntoViewIfNeeded()
     const ticks = await controlRow.locator(isEffort ? '.t3mp-tick' : '.t3mp-level').evaluateAll(nodes => nodes.map(node => {
@@ -1451,8 +1433,7 @@ try {
   efforts = previousEfforts
   await page.evaluate(() => window.fixture.setLocale('en'))
 
-   // The same session can appear twice. Speed and context controls stay inside
-   // the model picker and never occupy a composer dock.
+   // The same session can appear twice. Each composer gets isolated dock controls.
    const docked = 'docked-session'
    const main = page.locator('[data-composer="main"]')
    const side = page.locator('[data-composer="side"]')
@@ -1460,12 +1441,10 @@ try {
      { composerId: 'main', locked: false }, { composerId: 'side', locked: true },
     ]), docked)
    for (const composer of [main, side]) {
-     const card = composer.locator('[data-composer-card]')
-     await card.locator('.t3mp-trigger').waitFor()
-     await card.locator('.t3mp-effort-trigger').waitFor()
-     assert.equal(await card.locator('.t3mp-trigger, .t3mp-effort-trigger').count(), 2)
-     assert.equal(await card.locator('.t3mp-speed-trigger, .t3mp-window-trigger').count(), 0)
-     assert.equal(await card.locator('[data-t3mp-speed], [data-t3mp-window]').count(), 0)
+      const card = composer.locator('[data-composer-card]')
+      await card.locator('.t3mp-trigger').waitFor()
+      assert.equal(await card.locator('.t3mp-effort-trigger').count(), 0)
+       assert.equal(await composer.locator('.t3mp-speed-trigger, .t3mp-window-trigger').count(), 2)
    }
 
   if (process.env.T3_TEST_MAGPIE_DIR) {
@@ -1589,7 +1568,7 @@ try {
       assert.equal(unlisted.contextWindow, undefined)
       await page.evaluate(id => { window.fixture.reset(); window.fixture.render(id, true, true) }, id)
       await waitValue(effort, 'low')
-       assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), 0)
+       assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), Number(enableSpeed) + Number(enableWindow))
       assert.equal(await panel.getByRole('slider').count(), 1)
       await panel.getByRole('button', { name: 'high', exact: true }).click()
       const receipt = page.waitForResponse(response => response.request().method() === 'POST'

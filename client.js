@@ -13,9 +13,9 @@
  * the Zen route for their own Session, using that Host's original model IDs.
  *
  * The compact picker shares one ranked list between search, navigation and
- * jump shortcuts. Effort remains a compact composer icon, while model, speed
- * and context window are edited inside the model picker using one
- * session-bound draft, permissions and submission guard.
+  * jump shortcuts. The composer shows the model ID and effort inline, with
+  * speed and context window controls in the composer dock. All controls still
+  * use one session-bound draft, permissions and submission guard.
  */
 
 window.__ModuleLoader__.load({
@@ -1790,6 +1790,25 @@ window.__ModuleLoader__.load({
       }
     }
 
+    let dockContext
+    function getDockContext() {
+      return dockContext ??= React.createContext(null)
+    }
+    function ComposerScope({ children }) {
+      const [speed, setSpeed] = useState(null)
+      const [contextWindow, setWindow] = useState(null)
+      const value = useMemo(() => ({ speed, contextWindow, setSpeed, setWindow }), [speed, contextWindow])
+      return h(getDockContext().Provider, { value }, children)
+    }
+    function SpeedDock() {
+      const dock = React.useContext(getDockContext())
+      return dock && h('span', { ref: dock.setSpeed, className: 't3mp-dock' })
+    }
+    function WindowDock() {
+      const dock = React.useContext(getDockContext())
+      return dock && h('span', { ref: dock.setWindow, className: 't3mp-dock t3mp-dock-window' })
+    }
+
     const EMPTY_AVAILABILITY = { status: 'idle', providers: EMPTY_LIST }
     const NO_PROFILE_FAVORITES = createPickerStore(undefined)
     const EMPTY_FAVORITES_STORE = createPickerStore(EMPTY_FAVORITES)
@@ -2011,6 +2030,7 @@ window.__ModuleLoader__.load({
 
       const [open, setOpen] = useState(false)
       const [guardedBinding, setGuardedBinding] = useState(null)
+      const dock = React.useContext(getDockContext())
       const [menu, setMenu] = useState('models')
       const [showKeys, setShowKeys] = useState(false)
       const [keyboard, setKeyboard] = useState(false)
@@ -2028,8 +2048,9 @@ window.__ModuleLoader__.load({
 
       const rootRef = useRef(null)
       const triggerRef = useRef(null)
-      const effortRef = useRef(null)
-      const activeTrigger = { models: triggerRef, effort: effortRef }[menu]
+      const speedRef = useRef(null)
+      const windowRef = useRef(null)
+      const activeTrigger = { models: triggerRef, speed: speedRef, contextWindow: windowRef }[menu]
       const panelRef = useRef(null)
       const searchRef = useRef(null)
       const railRef = useRef(null)
@@ -2276,7 +2297,6 @@ window.__ModuleLoader__.load({
       const effortLabel = reasoning === undefined || options.effort.length === 0 ? undefined
         : effectiveEffort === undefined ? t('effort.providerDefault')
         : reasoning.efforts.find(level => level.id === effectiveEffort)?.name ?? effectiveEffort
-      const effortLevel = Math.max(0, options.effort.findIndex(option => option.value === effectiveEffort) + 1)
       const useDisplay = confirmed === undefined || entry?.inactive !== undefined
       const shownWindow = revokedDisplay ? undefined : useDisplay && effectiveWindow === undefined ? remoteDisplay?.window : effectiveWindow
       const shownSpeed = revokedDisplay ? undefined : useDisplay && values.speed === undefined ? remoteDisplay?.speed : values.speed
@@ -2306,16 +2326,20 @@ window.__ModuleLoader__.load({
       const modelLabel = waiting
         ? t('trigger.loading')
         : triggerSelection === null ? t('trigger.fallback')
-          : qualifiedModelId(triggerSelection.provider, triggerSelection.model)
+          : triggerSelection.model
       const triggerProviderName = triggerRow?.providerName ?? (matchingLabel === undefined ? undefined : triggerSelection?.provider)
       const triggerEffort = busy ? undefined : remoteControls === undefined ? effortLabel : remoteEffort
+      const hasEffortLadder = Array.isArray(displayReasoning?.efforts) && displayReasoning.efforts.length > 0
+        && options.effort.length > 0
+      const triggerEffortId = busy || !hasEffortLadder ? undefined
+        : remoteControls === undefined ? effectiveEffort : displayEffectiveEffort
       useLayoutEffect(() => {
         if (revokedDisplay || busy || confirmed === undefined || entry?.inactive) return
         if (currentRow === undefined && (!liveBatch || cachedLabel === undefined)) return
         rememberLabel?.(remoteDisplay, { name: modelLabel, reasoning: displayReasoning, effort: displayEffort, projectedEffort })
       }, [busy, cachedLabel, confirmed, currentRow, displayEffort, displayReasoning, entry?.inactive, liveBatch,
         modelLabel, projectedEffort, rememberLabel, remoteDisplay, revokedDisplay])
-      const triggerLabel = triggerEffort === undefined ? modelLabel : `${modelLabel} · ${triggerEffort}`
+      const triggerLabel = triggerEffortId === undefined ? modelLabel : `${modelLabel}:${triggerEffortId}`
       const triggerAria = waiting
         ? t('trigger.loading')
         : triggerSelection === null
@@ -2781,11 +2805,6 @@ window.__ModuleLoader__.load({
           railRef.current?.querySelector('button:not(:disabled)')?.focus()
           return
         }
-        const target = effortRef.current
-        if (event.key === 'Tab' && target && !target.disabled && !searching) {
-          event.preventDefault()
-          show('effort')
-        }
       }
 
       rowRefs.current = []
@@ -3053,20 +3072,21 @@ window.__ModuleLoader__.load({
       )
 
       const controlTrigger = (field, ref, label, className, extra = {}) => {
+        if (field !== 'effort' && draftMode) return null
         const choices = options[field]
         const canOpen = choices.length > (field === 'effort' ? 0 : 1)
+        if (field !== 'effort' && (label === undefined || !canOpen)) return null
         if (label === undefined && (!canOpen || (busy && !keepControls))) return null
         const expanded = open && menu === field
         const title = [t(`${field}.row`), label].filter(Boolean).join(' · ')
         const button = h('button', {
           type: 'button', className: `t3mp-control-trigger ${className}`, ref,
+          'data-t3mp-composer-control': field,
           'aria-label': title, title, 'aria-expanded': expanded, 'aria-haspopup': 'dialog',
           disabled: locked || !canOpen, ...extra, onClick: () => openMenu(field),
-        }, field === 'effort'
-          ? h('span', { className: 't3mp-trigger-effort', 'aria-hidden': true }, h(EffortGlyph, { level: effortLevel }))
-          : label ?? t(`${field}.row`),
+        }, label ?? t(`${field}.row`),
         h(ChevronDownIcon, { className: expanded ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }))
-        return button
+        return dock?.[field] && !draftMode ? ReactDOM.createPortal(button, dock[field]) : button
       }
 
       return h(React.Fragment, null, h('div', {
@@ -3090,14 +3110,16 @@ window.__ModuleLoader__.load({
           triggerSelection !== null
             ? h(ProviderLogo, { providerId: triggerSelection.provider, className: 't3mp-trigger-glyph' })
             : h(ChevronDownIcon, { className: 't3mp-trigger-fallback' }),
-          h('span', { className: 't3mp-trigger-label' }, modelLabel),
+          h('span', { className: 't3mp-trigger-label' }, triggerLabel),
           triggerUnavailable
             ? h('span', { className: 't3mp-badge' }, t('badge.unavailable'))
             : null,
           controlsError && h('span', { 'data-t3mp-controls-error': '', title: controlsError, 'aria-hidden': true }, '!'),
           h(ChevronDownIcon, { className: open && modelsOpen ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }),
         ),
-        controlTrigger('effort', effortRef, triggerEffort, 't3mp-effort-trigger'),
+        controlTrigger('speed', speedRef, speedLabel, 't3mp-speed-trigger', { 'data-t3mp-speed': speedLabel && shownSpeed }),
+        controlTrigger('contextWindow', windowRef, windowLabel && compactTokens(shownWindow),
+          windowLabel ? 't3mp-window-trigger t3mp-trigger-window' : 't3mp-window-trigger'),
         open ? ReactDOM.createPortal(panel, document.body) : null,
         toast === null ? null : h('div', { key: toast.seq, className: 't3mp-toast', role: 'status' }, toast.text),
       ), confirmDisable ? h(Modal, {
@@ -3125,6 +3147,10 @@ window.__ModuleLoader__.load({
 
     const CSS = `
 .t3mp-root { position: relative; display: flex; align-items: center; min-width: 0; gap: 2px; }
+.t3mp-dock { display: inline-flex; align-items: center; flex: none; }
+.t3mp-dock:empty { display: none; }
+.t3mp-dock-window { order: 1; }
+.t3mp-dock:not(:empty)::before { content: '·'; color: var(--dsw-alias-label-tertiary); margin-left: -8px; margin-right: 3px; }
 .t3mp-control-trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: 3px; border: 0; min-width: 0;
   padding: 1px 4px; border-radius: 7px; background: transparent; white-space: nowrap;
@@ -3150,6 +3176,7 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover);
 }
 .t3mp-control-trigger:focus-visible { outline: 2px solid var(--dsw-alias-link); outline-offset: -2px; }
+.t3mp-dock .t3mp-control-trigger { font-size: 11.5px; padding-inline: 1px; gap: 1px; }
 @container (max-width: 480px) {
   .t3mp-control-trigger:not(.t3mp-effort-trigger) { font-size: 11.5px; padding-inline: 1px; }
   .t3mp-control-trigger { gap: 1px; }
@@ -3783,6 +3810,14 @@ window.__ModuleLoader__.load({
       const SessionPicker = (props) => typeof props.hostId === 'string'
         ? h(RemoteSessionPicker, props)
         : h(LocalSessionPicker, props)
+      ctx.slots.inject('conversation.hero.draftComposer', () => ctx.slots.register({
+        name: 'conversation.hero.draftComposer', id: 't3-model-picker.composer',
+      }, ComposerScope))
+      for (const [id, order, component] of [['speed', 0.5, SpeedDock], ['window', 2, WindowDock]]) {
+        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+          name: 'conversation.composer.dock', id: `t3-model-picker.${id}`, order,
+        }, component))
+      }
       ctx.slots.inject('conversation.input.model', () => ctx.slots.register({
         name: 'conversation.input.model',
         // Lower than the shipped seat's default 0: same cell, different

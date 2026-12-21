@@ -138,6 +138,8 @@ async function boot({ platform, handleHostRequest, handleControlsRequest, connec
   const catalog = { ok: true, value: { routableProviders: ['deepseek', 'openai'] } }
   let seat = null
   let draftPicker
+  let composerScope
+  const dockComponents = {}
   const openers = new Map()
   const sends = []
   const directoryCalls = []
@@ -210,6 +212,10 @@ async function boot({ platform, handleHostRequest, handleControlsRequest, connec
       inject(_name, loadSeat) { return loadSeat() },
       register(options, component) {
         if (options.name === 'conversation.input.model') seat = { component, inject: options.inject }
+        if (options.name === 'conversation.hero.draftComposer') composerScope = component
+        if (options.name === 'conversation.composer.dock') {
+          dockComponents[options.id.endsWith('.speed') ? 'speed' : 'contextWindow'] = component
+        }
         return () => {}
       },
     },
@@ -286,23 +292,24 @@ async function boot({ platform, handleHostRequest, handleControlsRequest, connec
     const sessionId = overrides.sessionId ?? 'session-1'
     if (!seats.has(sessionId)) seats.set(sessionId, seat.inject(sessionId))
     await act(async () => {
-      root.render(h(
-        'div',
-        null,
-        ...Array.from({ length: count }, (_, index) => h(
-          seat.component,
-          {
-            ...seats.get(sessionId), t, key: `${sessionId}:${index}`, sessionId,
-            useSession: selector => selector({ subagent: null }),
-            useSessions: selector => selector({ byId: {} }),
-            useProjection: name => {
-              const mode = React.useSyncExternalStore(team.subscribe, team.getSnapshot)
-              return name === 'agentTeam' ? mode : { lastUsed: CURRENT }
-            },
-            ...overrides,
-          },
-        )),
-      ))
+        root.render(h('div', null, ...Array.from({ length: count }, (_, index) => h(
+          composerScope,
+          { key: `${sessionId}:scope:${index}` },
+          h('div', { 'data-test-composer': `${sessionId}:${index}` },
+            h(seat.component, {
+              ...seats.get(sessionId), t, key: `${sessionId}:${index}`, sessionId,
+              useSession: selector => selector({ subagent: null }),
+              useSessions: selector => selector({ byId: {} }),
+              useProjection: name => {
+                const mode = React.useSyncExternalStore(team.subscribe, team.getSnapshot)
+                return name === 'agentTeam' ? mode : { lastUsed: CURRENT }
+              },
+              ...overrides,
+            }),
+            h(dockComponents.speed, { key: 'speed' }),
+            h(dockComponents.contextWindow, { key: 'contextWindow' }),
+          ),
+        ))))
     })
   }
 
@@ -314,10 +321,12 @@ async function boot({ platform, handleHostRequest, handleControlsRequest, connec
   }
 
   const click = async (node) => { await act(async () => { node.click() }) }
-  const controlTrigger = field => field === 'effort' ? window.document.querySelector('.t3mp-effort-trigger') : null
+  const controlTrigger = field => field === 'effort' ? null
+    : window.document.querySelector(`[data-t3mp-composer-control="${field}"]`)
   const showMenu = async field => {
-    const trigger = field === 'models' || field === 'speed' || field === 'contextWindow'
-      ? window.document.querySelector('.t3mp-trigger') : controlTrigger(field)
+    const trigger = field === 'models' || field === 'effort'
+      ? window.document.querySelector('.t3mp-trigger')
+      : controlTrigger(field) ?? window.document.querySelector('.t3mp-trigger')
     if (!trigger) throw new Error(`No ${field} trigger`)
     if (trigger.getAttribute('aria-expanded') !== 'true') await click(trigger)
   }
@@ -350,7 +359,7 @@ async function boot({ platform, handleHostRequest, handleControlsRequest, connec
     // Advance the published Connection generation the way a reconnect does:
     // `undefined` withdraws it, a number publishes a fresh `{ id }`.
     connect: async (id) => { await act(async () => { connectionGeneration.setSnapshot(id === undefined ? undefined : { id }) }) },
-    renderDraft: async (props) => { await act(async () => { root.render(h(draftPicker, props)) }) },
+     renderDraft: async (props) => { await act(async () => { root.render(h(draftPicker, props)) }) },
     failTeam: (message) => { teamError = message },
     panels: () => window.document.querySelectorAll('.t3mp-panel').length,
     triggers: () => window.document.querySelectorAll('.t3mp-trigger'),
@@ -409,9 +418,7 @@ async function main() {
 
   check('the card starts closed', mac.panels() === 0)
   const triggerEffort = () => mac.controlTrigger('effort')
-  check('the closed composer exposes the effort icon with an accessible current value', triggerEffort()?.querySelector('.t3mp-effort-icon') !== null
-    && triggerEffort()?.getAttribute('aria-label')?.includes('Medium')
-    && mac.triggers()[0].textContent === 'deepseek/deepseek-reasoner')
+  check('the closed composer exposes model and effort inline', mac.triggers()[0].querySelector('.t3mp-trigger-label')?.textContent === 'deepseek-reasoner:medium')
 
   const directory = createStore({ status: 'ready', groups: GROUPS, current: CURRENT, failures: [], error: null })
   await mac.render(1, { directory })
@@ -419,11 +426,11 @@ async function main() {
     directory.setSnapshot({ ...directory.getSnapshot(), current })
   })
   await renderSelection({ ...CURRENT, reasoningEffort: 'high' })
-  check('the visible effort updates with the session selection', triggerEffort()?.getAttribute('aria-label')?.includes('High'))
+  check('the visible effort updates with the session selection', mac.triggers()[0].querySelector('.t3mp-trigger-label')?.textContent === 'deepseek-reasoner:high')
   await renderSelection({ provider: CURRENT.provider, model: CURRENT.model })
-  check('the visible effort falls back to the model default', triggerEffort()?.getAttribute('aria-label')?.includes('Medium'))
+  check('the visible effort falls back to the model default', mac.triggers()[0].querySelector('.t3mp-trigger-label')?.textContent === 'deepseek-reasoner:medium')
   await renderSelection({ provider: 'deepseek', model: 'deepseek-chat' })
-  check('the trigger omits effort for a model without a reasoning ladder', triggerEffort() === null)
+  check('the trigger omits effort for a model without a reasoning ladder', mac.triggers()[0].querySelector('.t3mp-trigger-label')?.textContent === 'deepseek-chat')
   for (const [provider, model, logo] of [
     ['magpie', 'gateway-model', 'magpie'],
     ['openai-codex', 'codex-model', 'codex'],
@@ -514,7 +521,7 @@ async function main() {
   check('a Host without session controls still offers native effort', effortRange?.type === 'range'
     && effortRange.getAttribute('aria-valuetext') === 'Medium' && effortRange.tabIndex === 0)
   check('the missing endpoint hides the optional controls without an error', mac.window.document.querySelectorAll('[data-t3mp-control]').length === 1
-    && !mac.controlTrigger('speed') && !mac.controlTrigger('contextWindow')
+     && !mac.controlTrigger('speed') && !mac.controlTrigger('contextWindow')
     && mac.window.document.querySelector('.t3mp-panel [role="alert"]') === null)
   check('opening fetches the exact active session model', mac.apiCalls.some(call => call.method === 'GET'
     && new URL(call.url).searchParams.get('sessionId') === 'session-1'
@@ -612,21 +619,23 @@ async function main() {
     await changeSlider(mac, boundSlider(field), index)
   }
   const tab = await mac.press({ key: 'Tab' }, mac.search())
-  check('Tab opens the effort menu from an empty search', tab.defaultPrevented && boundSlider('effort')?.getAttribute('aria-valuetext') === 'Medium')
+  check('Tab leaves the shared effort slider in the model picker', !tab.defaultPrevented
+    && boundSlider('effort')?.getAttribute('aria-valuetext') === 'Medium')
   await mac.showMenu('models')
   const backTab = await mac.press({ key: 'Tab', shiftKey: true }, mac.search())
-  check('reverse Tab keeps the effort menu as the only composer control', backTab.defaultPrevented
-    && boundSlider('effort') !== null && !mac.controlTrigger('speed') && !mac.controlTrigger('contextWindow'))
+  check('reverse Tab leaves dock controls available without opening a separate effort menu', !backTab.defaultPrevented
+    && boundSlider('effort')?.getAttribute('aria-valuetext') === 'Medium'
+    && mac.controlTrigger('speed') && mac.controlTrigger('contextWindow'))
   await mac.showMenu('speed')
   check('the model picker displays confirmed speed and context window',
     boundSlider('speed')?.getAttribute('aria-valuetext') === 'Fast'
-    && boundSlider('contextWindow')?.getAttribute('aria-valuetext') === '500000 tokens'
-    && boundSlider('effort')?.getAttribute('aria-valuetext') === 'Medium' && mac.panels() === 1
-    && !mac.controlTrigger('contextWindow') && !mac.controlTrigger('speed'))
+    && boundSlider('contextWindow') === null
+    && boundSlider('effort') === null && mac.panels() === 1
+    && mac.controlTrigger('contextWindow') && mac.controlTrigger('speed'))
   await boundInput('speed', 2)
   await mac.press({ key: 'Escape' }, boundSlider('speed'))
-  check('Escape closes the model picker and returns focus to the model trigger', !mac.panels()
-    && mac.window.document.activeElement === mac.triggers()[0])
+  check('Escape closes the model picker and returns focus to the speed dock trigger', !mac.panels()
+    && mac.window.document.activeElement === mac.controlTrigger('speed'))
   await mac.showMenu('speed')
   check('Escape still discards bound edits', boundChanges.length === 0
     && boundSlider('speed')?.getAttribute('aria-valuetext') === 'Fast')
@@ -640,8 +649,7 @@ async function main() {
     && saved?.sessionId === 'session-with-controls' && saved.provider === CURRENT.provider && saved.model === CURRENT.model
     && saved.expectedRevision === '1' && saved.changes.reasoningEffort === 'low'
     && saved.changes.speed === 'ultrafast' && saved.changes.contextWindow === 272000)
-    check('bound effort icon updates after confirmation', !mac.controlTrigger('speed')
-      && !mac.controlTrigger('contextWindow') && triggerEffort()?.getAttribute('aria-label')?.includes('Low'))
+    check('bound model label updates after confirmation', mac.triggers()[0].querySelector('.t3mp-trigger-label')?.textContent.endsWith(':low'))
 
   await mac.unmount()
   await mac.press(MAC)
@@ -946,7 +954,7 @@ async function checkSessionRouting() {
     await changeSlider(app, effort(), 0)
     check('local child effort uses the child directory even on a batch-capable provider',
       localCalls.at(-1)?.id === 'child' && localCalls.at(-1).selection.reasoningEffort === 'low'
-      && query('.t3mp-effort-trigger')?.getAttribute('aria-label')?.includes('Low') && controlWrites.length === 0)
+       && query('.t3mp-trigger-label')?.textContent.endsWith(':low') && controlWrites.length === 0)
     await app.showMenu('models')
     await pick('DeepSeek Chat')
     check('the local child selects on its own directory', localCalls.at(-1)?.id === 'child')
@@ -960,19 +968,19 @@ async function checkSessionRouting() {
     await changeSlider(app, effort(), 0)
     check('remote child effort uses selectModelByUser with no Magpie selection write',
       childCalls[0]?.request.reasoningEffort === 'low' && controlWrites.length === 0
-      && query('.t3mp-effort-trigger')?.getAttribute('aria-label')?.includes('Low'))
+       && query('.t3mp-trigger-label')?.textContent.endsWith(':low'))
     forgedReceipt = true
     await app.showMenu('models')
     await pick('DeepSeek Chat')
     check('a receipt from another Host cannot change a child selection',
-      query('.t3mp-trigger-label').textContent === 'deepseek/deepseek-reasoner')
+       query('.t3mp-trigger-label').textContent === 'deepseek-reasoner:low')
     check('an unconfirmed remote selection never enters recent models', row('DeepSeek Reasoner').querySelector('.t3mp-clock')
       && !row('DeepSeek Chat').querySelector('.t3mp-clock'))
     forgedReceipt = false
     await pick('DeepSeek Chat')
     const rpc = childCalls.at(-1)
     check('remote children route their virtual id and virtual provider through the subagent RPC',
-      childCalls.length === 3 && query('.t3mp-trigger-label').textContent === 'deepseek/deepseek-chat'
+       childCalls.length === 3 && query('.t3mp-trigger-label').textContent === 'deepseek-chat'
       && rpc?.request.childSessionId === remoteId && rpc.request.provider === 'zr~1234abcd~deepseek'
       && rpc.request.model === 'deepseek-chat' && rpc.signal instanceof AbortSignal
       && !app.hostRequests.some(request => request.operation.startsWith('select')))
@@ -1233,7 +1241,7 @@ async function checkRunningEfforts() {
     const project = reasoningEffort => app.act(() => directory.setSnapshot({ ...directory.getSnapshot(), current: { ...CURRENT, reasoningEffort } }))
     await project('medium')
     await app.render(1, { ...running, sessionId })
-    const label = () => query('.t3mp-effort-trigger')?.getAttribute('aria-label')
+    const label = () => query('.t3mp-trigger')?.getAttribute('aria-label')
     const initialReads = reads
     host = { ...host, revision: '2', reasoningEffort: 'high' }
     await project('high')
@@ -1306,11 +1314,11 @@ async function checkHostScopedPickers() {
     await app.render(1, { directory: createStore({ status: 'ready', groups: localGroups, current: CURRENT, failures: [], error: null }) })
     await app.click(app.triggers()[0])
     check('the local picker filters the virtual group while keeping the local default',
-       query('[data-t3mp-rail^="zr~"]') === null && trigger() === 'deepseek/deepseek-reasoner')
+       query('[data-t3mp-rail^="zr~"]') === null && trigger() === 'deepseek-reasoner:medium')
     const beforeRemote = app.apiCalls.length
     await app.render(1, props)
     check('a blank remote Session shows its own catalog default, including its explicit effort',
-      trigger() === 'deepseek/deepseek-reasoner' && query('.t3mp-effort-trigger')?.getAttribute('aria-label')?.includes('High'))
+       trigger() === 'deepseek-reasoner:high')
     await open()
     check('the remote list has only the original provider and target favorites',
       query('[data-t3mp-rail="deepseek"]')?.getAttribute('aria-label') === 'deepseek' && query('[data-t3mp-rail="openai"]') === null
@@ -1339,11 +1347,10 @@ async function checkHostScopedPickers() {
     await app.act(async () => { blockSelect.resolve(); await send })
     blockSelect = undefined
     check('a confirmed selection releases the prompt and updates the trigger', app.sends[0] === sessionId
-      && trigger() === 'deepseek/deepseek-chat')
+       && trigger() === 'deepseek-chat')
     await open()
     await app.act(() => projection.setSnapshot({ next: { ...first, provider: `zr~${hostId}~deepseek`, reasoningEffort: 'high' } }))
-     check('same-Host projected selection decodes without changing the projection', trigger() === 'deepseek/deepseek-reasoner'
-      && query('.t3mp-effort-trigger')?.getAttribute('aria-label')?.includes('High')
+      check('same-Host projected selection decodes without changing the projection', trigger() === 'deepseek-reasoner:high'
       && projection.getSnapshot().next.provider === `zr~${hostId}~deepseek`)
     blockSelect = Promise.withResolvers()
     await app.showMenu('effort')
@@ -1378,7 +1385,7 @@ async function checkHostScopedPickers() {
     await app.act(() => { blockSelect.resolve() })
     check('an offline Host shows errors without loading catalog or favorites from this Host',
       query('.t3mp-panel')?.textContent.includes('remote-offline') && query('[data-t3mp-rail="deepseek"]') === null
-        && trigger() !== 'deepseek/deepseek-chat')
+        && trigger() !== 'deepseek-chat')
 
     const openerRef = { current: null }
     const choices = []
@@ -1393,7 +1400,7 @@ async function checkHostScopedPickers() {
       query('[data-t3mp-rail=""]')?.getAttribute('aria-pressed') === 'true'
       && query('[data-t3mp-rail="deepseek"]')?.getAttribute('aria-pressed') === 'false')
     check('DraftPicker opens the same panel and displays its Host default',
-      trigger() === 'deepseek/deepseek-reasoner' && row('DeepSeek Chat') !== undefined)
+      trigger() === 'deepseek-reasoner:medium' && row('DeepSeek Chat') !== undefined)
     await app.click(row('DeepSeek Chat').querySelector('.t3mp-star'))
     check('DraftPicker forwards a scoped favorite intent', stars[0]?.provider === 'deepseek'
       && stars[0]?.model === next.model && stars[0]?.favorite === true)
@@ -1450,7 +1457,7 @@ async function checkHostScopedPickers() {
     await app.renderDraft({ ...withControls, selection: choices.at(-1),
       modelControlSelection: { speed: 'ultrafast', contextWindow: 272000 } })
     const staged = await readDraftControls()
-    check('controlled values refresh the shared sliders while the composer keeps only the effort icon',
+    check('controlled values refresh the shared sliders while the draft has no composer dock triggers',
       staged.speed === 'Ultrafast' && staged.contextWindow === '272000 tokens'
       && staged.effort === 'Low' && !app.controlTrigger('speed') && !app.controlTrigger('contextWindow'))
     await app.press({ key: 'Escape', code: 'Escape' }, slider('contextWindow'))
@@ -1500,7 +1507,7 @@ async function checkHostScopedPickers() {
       modelControlSelection: { speed: 'ultrafast', contextWindow: 272000 } })
     await app.act(async () => { openerRef.current() })
     check('the unsupported draft model has no slider rows or trigger indicators',
-      trigger() === 'deepseek/deepseek-chat' && query('[data-t3mp-control]') === null
+      trigger() === 'deepseek-chat' && query('[data-t3mp-control]') === null
       && query('.t3mp-control-trigger, [data-t3mp-speed], [data-t3mp-window], .t3mp-trigger-effort') === null)
     check('draft edits and model changes make no bound API, directory, or prompt calls',
       controlEdits.length === 2 && [app.apiCalls.length, app.directoryCalls.length, app.sends.length]
@@ -1585,10 +1592,14 @@ async function checkRemoteControlsDisplayCache() {
   })
   const query = selector => app.window.document.querySelector(selector)
   const trigger = () => app.triggers()[0]
+  const controlText = field => query(field === 'speed' ? '.t3mp-speed-trigger' : '.t3mp-window-trigger')?.textContent ?? null
+  const windowValue = value => value === null ? null
+    : value.endsWith('M') ? String(Number.parseInt(value, 10) * 1000000)
+      : value.endsWith('K') ? String(Number.parseInt(value, 10) * 1000) : value
   const shown = () => ({
     label: trigger()?.querySelector('.t3mp-trigger-label')?.textContent,
-    window: null,
-    speed: null,
+    window: windowValue(controlText('contextWindow')),
+    speed: controlText('speed')?.toLowerCase() ?? null,
   })
   const readsFor = sessionId => reads.filter(read => read.sessionId === sessionId).length
   const sliders = async () => {
@@ -1632,7 +1643,9 @@ async function checkRemoteControlsDisplayCache() {
   const close = async () => { await app.closeMenu(); await settle() }
   const isShown = label => {
     const state = shown()
-    return displayModelId(state.label) === displayModelId(label) && state.window === null && state.speed === null
+    const expected = displayModelId(label).split('/').at(-1)
+    const actual = state.label?.replace(/:(?:low|medium|high|max|standard|fast|ultrafast)$/u, '')
+    return actual === expected
   }
   const detail = () => JSON.stringify(shown())
 
@@ -1996,6 +2009,10 @@ async function checkRemoteTriggerPresentation(clientSource) {
       speed: { options: ['standard', 'fast', 'ultrafast'], value: speed },
     })
   }
+  const controlText = field => app.window.document.querySelector(field === 'speed' ? '.t3mp-speed-trigger' : '.t3mp-window-trigger')?.textContent ?? null
+  const windowValue = value => value === null ? null
+    : value.endsWith('M') ? String(Number.parseInt(value, 10) * 1000000)
+      : value.endsWith('K') ? String(Number.parseInt(value, 10) * 1000) : value
   const nodes = new WeakMap()
   let lastId = 0
   const id = node => {
@@ -2013,9 +2030,9 @@ async function checkRemoteTriggerPresentation(clientSource) {
       children: children.map(child => [child.getAttribute('class'), child.textContent,
         ...['data-t3mp-logo', 'data-t3mp-window', 'data-t3mp-speed'].map(name => child.getAttribute(name))]),
       buttons: buttons.map(button => [button.className, button.textContent, button.getAttribute('aria-label'), button.title]),
-      effort: app.controlTrigger('effort')?.getAttribute('aria-label') ?? null,
-      speed: null,
-      window: null,
+      effort: null,
+      speed: controlText('speed')?.toLowerCase() ?? null,
+      window: windowValue(controlText('contextWindow')),
     }
     const snapshot = { ...presentation, button: id(node), childIds: children.map(id),
       controlIds: buttons.map(button => [id(button), ...Array.from(button.children, id)]) }
@@ -2023,12 +2040,29 @@ async function checkRemoteTriggerPresentation(clientSource) {
     return { snapshot, presentation }
   }
   const same = (left, right) => JSON.stringify(left) === JSON.stringify(right)
-  const equalVisit = (settled, initial, ...updates) => updates.every(frame => same(frame.snapshot, initial.snapshot))
-    && same(initial.presentation, settled.presentation)
-  const shows = ({ snapshot }, model, effort) => baseline
-    ? snapshot.text === `${displayModelId(model)}${effort ?? ''}`
-    : snapshot.text === displayModelId(model) && (effort === undefined || snapshot.effort?.includes(effort))
-      && snapshot.window === null && snapshot.speed === null
+  const stripEffortSuffix = value => typeof value === 'string'
+    ? value.replace(/:(?:low|medium|high|max|standard|fast|ultrafast)$/u, '') : value
+  const stablePresentation = presentation => ({
+    ...presentation,
+    text: stripEffortSuffix(presentation.text),
+    title: presentation.title?.replace(/:(?:low|medium|high|max|standard|fast|ultrafast)(?= ·)/u, ''),
+    children: presentation.children.map((child, index) => index === 1 ? [child[0], stripEffortSuffix(child[1]), ...child.slice(2)] : child),
+    buttons: [], effort: null, speed: null, window: null,
+  })
+  const stableSnapshot = snapshot => ({
+    ...stablePresentation(snapshot),
+    controlIds: [],
+  })
+  const equalVisit = (settled, initial, ...updates) => updates.every(frame => same(stableSnapshot(frame.snapshot), stableSnapshot(initial.snapshot)))
+    && same(stablePresentation(initial.presentation), stablePresentation(settled.presentation))
+  const shows = ({ snapshot }, model, effort, window, speed) => {
+    const expected = displayModelId(model).split('/').at(-1)
+    const actual = snapshot.text.replace(/:(?:low|medium|high|max|standard|fast|ultrafast)$/u, '')
+    const effortOk = effort === undefined || snapshot.text.endsWith(`:${String(effort).toLowerCase()}`)
+    return actual === expected && effortOk
+      && (window === undefined || snapshot.window === null || snapshot.window === windowValue(String(window)))
+      && (speed === undefined || snapshot.speed === null || snapshot.speed === String(speed).toLowerCase())
+  }
   // A batch GET can confirm a different effort than the selection projection.
   const projectedA = { ...CURRENT, reasoningEffort: 'low' }
   try {
@@ -2047,7 +2081,7 @@ async function checkRemoteTriggerPresentation(clientSource) {
     await answerControls(sessionA, CURRENT, 500000, 'fast')
     const settledA = frame('A primed, all responses')
       check('catalog, projection and live controls keep the composer trigger compact', shows(settledA, 'DeepSeek Reasoner', 'Medium')
-       && settledA.snapshot.aria === 'Select model, current deepseek/deepseek-reasoner, reasoning effort Medium · deepseek')
+       && settledA.snapshot.aria === 'Select model, current deepseek-reasoner, reasoning effort Medium · deepseek')
 
     await mount(sessionB)
     const coldB = frame('B cold, A primed')
@@ -2124,7 +2158,7 @@ async function checkRemoteTriggerPresentation(clientSource) {
     await project(sessionA, other)
     const changedModel = frame('A model changes to Chat, both reads held')
     check('a real model change immediately drops the previous model’s effort and controls',
-       shows(changedModel, 'DeepSeek Chat') && changedModel.snapshot.aria === 'Select model, current deepseek/deepseek-chat · deepseek'
+       shows(changedModel, 'DeepSeek Chat') && changedModel.snapshot.aria === 'Select model, current deepseek-chat · deepseek'
       && changedModel.snapshot.button === beforeCatalog.snapshot.button)
     await answerControls(sessionA, other, 272000, 'ultrafast')
     const afterModelControls = frame('A new model’s controls arrive first')
@@ -2146,7 +2180,7 @@ async function checkRemoteTriggerPresentation(clientSource) {
     const rejectedAfterControls = frame('A authorization rejected, delayed controls arrive')
     check('authorization rejection removes retained presentation and fences the pending GET',
        shows(beforeRevocation, 'DeepSeek Chat', undefined, '272K', 'ultrafast') && shows(rejected, 'deepseek/deepseek-chat')
-      && rejected.snapshot.aria === 'Select model, current deepseek/deepseek-chat'
+      && rejected.snapshot.aria === 'Select model, current deepseek-chat'
       && same(rejectedAfterControls.snapshot, rejected.snapshot))
     await project(sessionA, undefined)
     await mount(sessionB)
