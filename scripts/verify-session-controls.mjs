@@ -390,7 +390,7 @@ try {
     window.fixture.render(sessionId, false, false, { enabled: true })
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async id => { window.copied = id } } })
   }, sessionA)
-  await desktop.locator('[data-t3mp-window]').waitFor()
+  await desktop.locator('.t3mp-trigger').waitFor()
   await desktop.locator('.t3mp-trigger').click()
   const selectedRow = desktop.locator('.t3mp-row:has([data-t3mp-row][aria-pressed="true"])')
   const copy = selectedRow.locator('.t3mp-copy')
@@ -413,12 +413,13 @@ try {
   assert.equal(await desktop.locator('.t3mp-copy:visible').count(), 1)
   await capture('C3-hover')
   await copy.click()
-  assert.equal(await desktop.evaluate(() => window.copied), model)
+  assert.equal(await desktop.evaluate(() => window.copied), `${provider}/${model}`)
+  assert.ok(await selectedRow.locator('.t3mp-row-id').textContent().then(text => text.includes(`${provider}/${model}`)))
   const other = desktop.locator('.t3mp-row').filter({ hasText: 'Codex/GPT-6.2 Sol' }).last()
   await other.hover()
   assert.ok(await copy.isHidden())
   await other.locator('.t3mp-copy').click()
-  assert.equal(await desktop.evaluate(() => window.copied), 'gpt-6.2-sol')
+  assert.equal(await desktop.evaluate(() => window.copied), 'openai-codex/gpt-6.2-sol')
   assert.equal(await desktop.evaluate(() => window.fixture.selectCalls.length), 0)
   await desktop.mouse.move(3, 3)
   assert.ok(await copy.isHidden(), 'the copy button hides when the pointer leaves the checked row')
@@ -440,30 +441,34 @@ try {
   const trigger = page.locator('.t3mp-trigger')
   const panel = page.getByRole('dialog')
   const control = (field, button) => ({
-    field, button: page.locator(button), slider: panel.locator(`[data-t3mp-control="${field}"]`),
+    field, button: button === undefined ? null : page.locator(button), slider: panel.locator(`[data-t3mp-control="${field}"]`),
   })
   const effort = control('effort', '.t3mp-effort-trigger')
-  const speed = control('speed', '.t3mp-speed-trigger')
-  const windowSize = control('contextWindow', '.t3mp-window-trigger')
+  const speed = control('speed')
+  const windowSize = control('contextWindow')
   const team = panel.getByRole('switch')
-  const indicator = page.locator('[data-t3mp-window]')
   const posts = () => calls.filter(call => call.method === 'POST')
   const gets = address => calls.filter(call => call.method === 'GET' && key(call.sessionId, call.model) === address)
-  const openModel = async () => {
-    await trigger.click()
-    await panel.getByRole('textbox').waitFor()
-    assert.equal(await panel.getByRole('slider').count(), 3)
-    assert.equal(await panel.locator('.t3mp-control-row').count(), 3)
-    assert.equal(await panel.locator('.t3mp-footer [role="status"]').count(), 0)
+  const openModel = async (expectedControls = 3) => {
+    const searchBox = panel.getByRole('textbox')
+    if (await panel.isHidden() || !await searchBox.isVisible()) await trigger.click()
+    await searchBox.waitFor()
+    assert.equal(await panel.getByRole('slider').count(), expectedControls)
+    assert.equal(await panel.locator('.t3mp-control-row').count(), expectedControls)
+    assert.equal(await panel.locator('.t3mp-footer').count(), 0)
+    assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 1)
   }
   // Switching menus keeps a single draft until the user submits or closes the picker.
-  const openControl = async ({ button, slider }) => {
-    if (await button.getAttribute('aria-expanded') !== 'true') await button.click()
+  const openControl = async item => {
+    if (item.button !== null) {
+      if (await item.button.getAttribute('aria-expanded') !== 'true') await item.button.click()
+    } else {
+      const searchBox = panel.getByRole('textbox')
+      if (await panel.isHidden() || !await searchBox.isVisible()) await trigger.click()
+    }
+    const { slider } = item
     await slider.waitFor()
-    assert.equal(await button.getAttribute('aria-expanded'), 'true')
-    assert.equal(await panel.getByRole('slider').count(), 1)
-    assert.equal(await panel.getByRole('textbox').count(), 0)
-    assert.equal(await team.count(), 0)
+    assert.ok(await panel.isVisible())
   }
   const waitValue = async (item, text) => {
     await openControl(item)
@@ -479,11 +484,8 @@ try {
   }
   await openModel()
   assert.equal(await panel.getAttribute('aria-label'), 'Model picker')
-  await indicator.waitFor()
-  assert.equal(await indicator.textContent(), '500K')
-  assert.equal(await speed.button.getAttribute('data-t3mp-speed'), 'fast')
-  assert.equal(await trigger.locator('[data-t3mp-window], [data-t3mp-speed], .t3mp-trigger-effort').count(), 0)
-  assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 3)
+  assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed], .t3mp-speed-trigger, .t3mp-window-trigger').count(), 0)
+  assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 1)
   assert.ok(await panel.getByRole('switch', { name: 'Agent Teams' }).isVisible())
   const teamHelp = await team.evaluate(node => ({
     title: node.closest('[title]')?.title,
@@ -507,7 +509,7 @@ try {
   await held.scrollIntoViewIfNeeded()
   const touchEvent = { pointerType: 'touch', isPrimary: true, bubbles: true }
   await held.dispatchEvent('pointerdown', touchEvent)
-  await page.waitForFunction(id => window.copied === id, otherModel)
+  await page.waitForFunction(id => window.copied === id, `${provider}/${otherModel}`)
   await held.dispatchEvent('pointerup', touchEvent)
   await held.dispatchEvent('click', { detail: 1 })
   assert.equal(await page.evaluate(() => window.fixture.selectCalls.length), 0)
@@ -532,6 +534,7 @@ try {
   const sendOutcome = () => page.evaluate(() => window.lastSend)
   const waitPosts = size => assert.equal(posts().length, size)
 
+  await choose(effort, 'End')
   await choose(effort, 'Home')
   await choose(speed, 'End')
   await choose(windowSize, 'End')
@@ -550,8 +553,7 @@ try {
   slow.release()
   assert.equal((await sendOutcome()).ok, true)
   assert.deepEqual(await counts(), [1, 0])
-  assert.equal(await indicator.textContent(), '872K')
-  assert.equal(await speed.button.getAttribute('data-t3mp-speed'), 'ultrafast')
+   assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed], .t3mp-speed-trigger, .t3mp-window-trigger').count(), 0)
   delays.delete(`POST ${key(sessionA)}`)
 
   await waitValue(speed, 'Ultrafast')
@@ -589,15 +591,10 @@ try {
   for (const [enableSpeed, enableWindow] of [[true,false], [false,true], [false,false], [true,true]]) {
     availability = { speed:enableSpeed, contextWindow:enableWindow }
     await page.evaluate(sessionId => window.fixture.render(sessionId, false, true), sessionB + `${enableSpeed}-${enableWindow}`)
-    await openControl(effort)
-    await page.waitForFunction(() => !document.querySelector('.t3mp-status'))
-    assert.equal(await speed.button.count(), Number(enableSpeed))
-    assert.equal(await windowSize.button.count(), Number(enableWindow))
-    assert.equal(await page.locator('[data-t3mp-speed]').count(), Number(enableSpeed))
-    assert.equal(await indicator.count(), Number(enableWindow))
-    if (enableSpeed) await openControl(speed)
-    if (enableWindow) await openControl(windowSize)
-    await closePicker()
+     await openModel(1 + Number(enableSpeed) + Number(enableWindow))
+     assert.equal(await page.locator('.t3mp-control-row').count(), 1 + Number(enableSpeed) + Number(enableWindow))
+     assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), 0)
+     await closePicker()
   }
 
   const flagSession = sessionB + '-flag-refresh'
@@ -611,8 +608,8 @@ try {
   await page.evaluate(() => new Promise(requestAnimationFrame))
   delays.delete(`GET ${key(flagSession)}`)
   heldRead.release()
-  await page.waitForFunction(() => document.querySelector('[data-t3mp-window]') && !document.querySelector('[data-t3mp-speed]'))
-  assert.equal(gets(key(flagSession)).length, 2)
+   await page.waitForFunction(() => !document.querySelector('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger'))
+   assert.equal(gets(key(flagSession)).length, 1)
   availability = { speed: true, contextWindow: true }
 
   // Local sessions can be visible before the Host has promoted their Agent.
@@ -622,8 +619,12 @@ try {
     ([id, running, state]) => window.fixture.render(id, running, false, undefined, state), [id, running, openState],
   )
   const expectControls = async (speed, size) => {
-    await page.locator(`[data-t3mp-speed="${speed}"]`).waitFor()
-    await page.locator(`[data-t3mp-window="${size}"]`).waitFor()
+    await openModel(1 + Number(availability.speed) + Number(availability.contextWindow))
+    await page.locator('[data-t3mp-control="speed"]').waitFor()
+    await page.locator('[data-t3mp-control="contextWindow"]').waitFor()
+    assert.equal(await page.locator('[data-t3mp-control="speed"]').getAttribute('aria-valuetext'), speed === 'fast' ? 'Fast' : speed)
+    assert.equal(await page.locator('[data-t3mp-control="contextWindow"]').getAttribute('aria-valuetext'), `${size} tokens`)
+    await closePicker()
   }
   const cold = 'local-cold'
   getOverride = address => address === key(cold) && gets(address).length === 1 ? inactive : undefined
@@ -813,7 +814,11 @@ try {
   const renderRunning = running => page.evaluate(([id, active]) => window.fixture.render(id, active), [liveSession, running])
   const notice = page.locator('[data-notice="workspace.toast.content"]')
   await notice.click() // Dismiss the earlier rejected-save fixture's toast.
-  const waitWindow = value => page.waitForFunction(size => document.querySelector('[data-t3mp-window]')?.dataset.t3mpWindow === String(size), value)
+  const waitWindow = async value => {
+    await openModel()
+    await page.waitForFunction(size => document.querySelector('[data-t3mp-control="contextWindow"]')?.getAttribute('aria-valuetext') === `${size} tokens`, value)
+    await closePicker()
+  }
   const submitControls = async () => {
     const request = page.waitForRequest(item => item.method() === 'POST')
     await closePicker()
@@ -830,8 +835,8 @@ try {
   assert.deepEqual(firstRunningWrite.changes, { speed: 'ultrafast', reasoningEffort: 'low', contextWindow: 272000 })
   await waitWindow(500000)
   await waitValue(windowSize, '272000 tokens')
-  assert.match(await trigger.getAttribute('aria-label'), /Context window 500000 tokens/)
-  assert.match(await windowSize.button.getAttribute('aria-label'), /500K/)
+  assert.doesNotMatch(await trigger.getAttribute('aria-label'), /Context window 500000 tokens/)
+  assert.equal(await page.locator('.t3mp-root .t3mp-window-trigger').count(), 0)
   await choose(windowSize, 'ArrowRight')
   const beforeEscape = posts().length
   await page.keyboard.press('Escape')
@@ -852,7 +857,7 @@ try {
   await waitWindow(272000)
   assert.deepEqual((await submitControls()).changes, { speed: 'standard' })
   await waitValue(speed, 'Standard')
-  assert.equal(await speed.button.getAttribute('data-t3mp-speed'), 'standard')
+  assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger').count(), 0)
   assert.equal(await notice.count(), 0)
 
   // Async rejection still uses the notification slot with the picker closed. Idle pauses polling.
@@ -864,7 +869,7 @@ try {
   settleWindow(liveAddress, 'over-budget')
   await renderRunning(false)
   await notice.filter({ hasText: /Kept 872000 tokens.*does not fit/ }).waitFor()
-  assert.equal(await indicator.textContent(), '872K')
+  assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed]').count(), 0)
   await notice.click()
   const readsAtIdle = gets(liveAddress).length
   await page.waitForTimeout(1150)
@@ -884,7 +889,7 @@ try {
   }
   await page.evaluate(id => window.fixture.send(id), liveSession)
   assert.equal((await sendOutcome()).ok, true)
-  assert.equal(await indicator.textContent(), '872K')
+  assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed]').count(), 0)
   await waitValue(windowSize, '272000 tokens')
   await choose(windowSize, 'ArrowRight')
   await choose(speed, 'End')
@@ -904,7 +909,7 @@ try {
   await submitControls()
   await notice.filter({ hasText: /Kept 872000 tokens.*cannot check/ }).waitFor()
   assert.equal(preferences.get(liveAddress).reasoningEffort, null)
-  assert.equal(await indicator.textContent(), '872K')
+  assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed]').count(), 0)
   await notice.click()
 
   // Idle performs one final GET, even if the candidate will need a subsequent turn to settle.
@@ -1001,7 +1006,7 @@ try {
     assert.ok(await panel.isVisible())
     await page.keyboard.press('Escape')
     await panel.waitFor({ state: 'hidden' })
-    assert.ok(await speed.button.evaluate(button => document.activeElement === button))
+     assert.ok(await trigger.evaluate(button => document.activeElement === button))
     assert.equal(preferences.get(targetAddress).speed, 'ultrafast')
 
     await pick(model)
@@ -1009,8 +1014,7 @@ try {
     await rowFor(model).first().click()
     await panel.waitFor({ state: 'hidden' })
     await page.evaluate(() => window.fixture.releaseSelect())
-    await indicator.waitFor()
-    await renderSwitch(false)
+     await renderSwitch(false)
     await triggerLabel().waitFor()
     assert.equal(await triggerLabel().textContent(), model)
     await resetCounters()
@@ -1084,8 +1088,12 @@ try {
   const project = (providerId, modelId = model) => page.evaluate(
     ({ provider, model }) => window.fixture.project({ provider, model }), { provider: providerId, model: modelId },
   )
-  const expectRemoteSpeed = value => page.waitForFunction(speed =>
-    document.querySelector('[data-t3mp-speed]')?.getAttribute('data-t3mp-speed') === speed, value)
+  const expectRemoteSpeed = async value => {
+    await openModel()
+    await page.waitForFunction(speed => document.querySelector('[data-t3mp-control="speed"]')?.getAttribute('aria-valuetext')
+      === (speed === 'fast' ? 'Fast' : 'Ultrafast'), value)
+    await closePicker()
+  }
   await page.evaluate(sessionId => window.fixture.render(sessionId, false, true), remoteSession)
   await page.waitForFunction(name => document.querySelector('.t3mp-trigger-label')?.textContent === name, model)
   assert.equal(gets(remoteKey).length, 0, 'a display-only Host default must not request controls')
@@ -1119,8 +1127,8 @@ try {
   assert.equal((await sendOutcome()).ok, true)
   assert.equal((await counts())[0], turnsBeforeReceipt[0] + 1)
   await expectRemoteSpeed('ultrafast')
-  assert.equal(await indicator.textContent(), '872K')
-  assert.equal(await effort.button.locator('.t3mp-trigger-effort').textContent(), 'low')
+  assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed]').count(), 0)
+  assert.ok((await effort.button.getAttribute('aria-label')).includes('Low'))
   delays.delete(`POST ${remoteKey}`)
 
   getOverride = address => address === remoteKey ? { status: 503, json: { ok: false, error: { code: 'remote-offline' } } } : undefined
@@ -1156,8 +1164,7 @@ try {
     await openControl(effort)
     await page.waitForFunction(() => !document.querySelector('.t3mp-status'))
     assert.equal(await panel.getByRole('alert').count(), 0)
-    assert.equal(await speed.button.count(), 0)
-    assert.equal(await windowSize.button.count(), 0)
+     assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), 0)
     await closePicker()
   }
   getOverride = () => ({ status: 404, json: { ok: false, error: { code: 'session-not-shared' } } })
@@ -1206,8 +1213,8 @@ try {
   await waitValue(speed, '快速')
   await openControl(effort)
   const row = panel.locator('.t3mp-control-row')
-  const defaultButton = page.getByRole('button', { name: '模型默认' })
-  assert.equal(await defaultButton.getAttribute('aria-pressed'), 'true')
+   const defaultButton = page.getByRole('button', { name: '模型默认' })
+   assert.equal(await defaultButton.count(), 0)
   assert.doesNotMatch(await panel.innerText(), /\d+\s*档/)
   assert.equal(await row.locator('.t3mp-track').count(), 1)
   assert.equal(await panel.locator('.t3mp-footer').count(), 0)
@@ -1282,9 +1289,8 @@ try {
     await page.keyboard.press('ArrowRight')
     assert.equal(await selected.textContent(), names[1])
   }
-  await openControl(effort)
-  await defaultButton.click()
-  assert.equal(await row.locator('[aria-pressed="true"]').textContent(), '模型默认')
+   await openControl(effort)
+   assert.equal(await page.locator('.t3mp-model-default').count(), 0)
   await page.setViewportSize({ width: 320, height: 500 })
   await page.waitForFunction(() => document.querySelector('.t3mp-panel').offsetWidth <= 296)
   assert.ok(await row.evaluate(node => node.scrollWidth <= node.clientWidth))
@@ -1322,10 +1328,9 @@ try {
     return { json: { ok: true, value } }
   }
   await renderLocal('fixed-controls', true)
-  await waitValue(effort, '默认')
-  await expectControls('fast', 500000)
-  assert.ok(await speed.button.isDisabled())
-  assert.ok(await windowSize.button.isDisabled())
+   await openModel()
+   assert.equal(await panel.locator('[data-t3mp-control="speed"], [data-t3mp-control="contextWindow"]').count(), 0)
+   assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), 0)
   assert.equal(await segments.count(), 0)
   assert.equal(await row.count(), 1)
   await page.keyboard.press('Escape')
@@ -1351,49 +1356,20 @@ try {
   efforts = previousEfforts
   await page.evaluate(() => window.fixture.setLocale('en'))
 
-  // The same session can appear twice. A dock must only receive its own composer's buttons.
-  const docked = 'docked-session'
-  const main = page.locator('[data-composer="main"]')
-  const side = page.locator('[data-composer="side"]')
-  await page.evaluate(id => window.fixture.render(id, false, true, undefined, 'open', [
-    { composerId: 'main', locked: false }, { composerId: 'side', locked: true },
-  ]), docked)
-  for (const composer of [main, side]) {
-    const card = composer.locator('[data-composer-card]')
-    const dock = composer.locator('[data-composer-dock]')
-    await dock.locator('[data-t3mp-window="500000"]').waitFor()
-    assert.equal(await card.locator('.t3mp-trigger, .t3mp-effort-trigger').count(), 2)
-    assert.equal(await card.locator('.t3mp-speed-trigger, .t3mp-window-trigger').count(), 0)
-    assert.equal(await dock.locator('button').count(), 2)
-    for (const item of [trigger, effort.button, speed.button, windowSize.button]) {
-      assert.equal(await composer.locator(item).isDisabled(), composer === side)
-    }
-  }
-  const beforeDockEdit = posts().length
-  await main.locator(trigger).click()
-  // The picker may restore focus on the first animation frame after measuring the panel.
-  await panel.locator('.t3mp-search-input:focus').waitFor()
-  await page.keyboard.press('Tab')
-  await panel.locator('[data-t3mp-control="effort"]:focus').waitFor()
-  await page.keyboard.press('Home')
-  await main.locator(speed.button).click()
-  await panel.locator('[data-t3mp-control="speed"]:focus').waitFor()
-  await page.keyboard.press('End')
-  await main.locator(trigger).click()
-  await panel.locator('.t3mp-search-input:focus').waitFor()
-  await page.keyboard.press('Shift+Tab')
-  await panel.locator('[data-t3mp-control="contextWindow"]:focus').waitFor()
-  await page.keyboard.press('End')
-  assert.equal(await side.locator('[aria-expanded="true"]').count(), 0)
-  waitPosts(beforeDockEdit)
-  const dockWrite = page.waitForResponse(response => response.request().method() === 'POST')
-  await page.keyboard.press('Control+Shift+M')
-  await panel.waitFor({ state: 'hidden' })
-  assert.ok((await dockWrite).ok())
-  waitPosts(beforeDockEdit + 1)
-  assert.equal(posts().at(-1).sessionId, docked)
-  assert.deepEqual(posts().at(-1).changes, { reasoningEffort: 'low', speed: 'ultrafast', contextWindow: 872000 })
-  assert.ok(await main.locator(windowSize.button).evaluate(button => document.activeElement === button))
+   // The same session can appear twice. Speed and context controls stay inside
+   // the model picker and never occupy a composer dock.
+   const docked = 'docked-session'
+   const main = page.locator('[data-composer="main"]')
+   const side = page.locator('[data-composer="side"]')
+   await page.evaluate(id => window.fixture.render(id, false, true, undefined, 'open', [
+     { composerId: 'main', locked: false }, { composerId: 'side', locked: true },
+   ]), docked)
+   for (const composer of [main, side]) {
+     const card = composer.locator('[data-composer-card]')
+     assert.equal(await card.locator('.t3mp-trigger, .t3mp-effort-trigger').count(), 2)
+     assert.equal(await card.locator('.t3mp-speed-trigger, .t3mp-window-trigger').count(), 0)
+     assert.equal(await card.locator('[data-t3mp-speed], [data-t3mp-window]').count(), 0)
+   }
 
   if (process.env.T3_TEST_MAGPIE_DIR) {
     const { apply } = await import(pathToFileURL(join(process.env.T3_TEST_MAGPIE_DIR, 'lib/index.js')))
@@ -1516,8 +1492,7 @@ try {
       assert.equal(unlisted.contextWindow, undefined)
       await page.evaluate(id => { window.fixture.reset(); window.fixture.render(id, true, true) }, id)
       await waitValue(effort, 'low')
-      assert.equal(await speed.button.count(), 0)
-      assert.equal(await windowSize.button.count(), 0)
+       assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), 0)
       assert.equal(await panel.getByRole('slider').count(), 1)
       await panel.getByRole('button', { name: 'high', exact: true }).click()
       const receipt = page.waitForResponse(response => response.request().method() === 'POST'
@@ -1526,7 +1501,7 @@ try {
       assert.deepEqual(change, { sessionId: id, provider, model, allowRunning: true,
         expectedRevision: unlisted.revision, changes: { reasoningEffort: 'high' } })
       assert.equal((await receipt).status(), 200)
-      await page.waitForFunction(() => document.querySelector('.t3mp-trigger-effort')?.textContent === 'high')
+       await page.waitForFunction(() => document.querySelector('.t3mp-effort-trigger')?.getAttribute('aria-label')?.includes('high'))
       assert.equal(current.reasoningEffort, 'high')
       assert.deepEqual(writes, [200, 409, 200])
     } finally {

@@ -13,8 +13,9 @@
  * the Zen route for their own Session, using that Host's original model IDs.
  *
  * The compact picker shares one ranked list between search, navigation and
- * jump shortcuts. Model, effort, speed and context window open separately
- * but use the same session-bound draft, permissions and submission guard.
+ * jump shortcuts. Effort remains a compact composer icon, while model, speed
+ * and context window are edited inside the model picker using one
+ * session-bound draft, permissions and submission guard.
  */
 
 window.__ModuleLoader__.load({
@@ -82,7 +83,6 @@ window.__ModuleLoader__.load({
       'action.dismiss': 'Dismiss',
       'effort.row': 'Reasoning effort',
       'effort.providerDefault': 'Default',
-      'effort.modelDefault': 'Model default',
       'speed.row': 'Speed',
       'speed.standard': 'Standard',
       'speed.fast': 'Fast',
@@ -126,7 +126,6 @@ window.__ModuleLoader__.load({
       'team.disableClose': 'Close',
       'team.failed': 'Could not save agent teamwork: {message}',
       'warning.groupLoad': '{name} failed to load: {message}',
-      'group.models': '{count} models',
       'shortcut.aria': 'Shortcut {label}',
     }
 
@@ -163,7 +162,6 @@ window.__ModuleLoader__.load({
       'action.dismiss': '关闭提示',
       'effort.row': '推理等级',
       'effort.providerDefault': '默认',
-      'effort.modelDefault': '模型默认',
       'speed.row': '速度',
       'speed.standard': '标准',
       'speed.fast': '快速',
@@ -207,7 +205,6 @@ window.__ModuleLoader__.load({
       'team.disableClose': '关闭',
       'team.failed': '无法保存智能体团队协作设置：{message}',
       'warning.groupLoad': '{name} 加载失败：{message}',
-      'group.models': '共 {count} 个模型',
       'shortcut.aria': '快捷键 {label}',
     }
 
@@ -1498,14 +1495,15 @@ window.__ModuleLoader__.load({
       const stops = useRef(null)
       const [hover, setHover] = useState(null)
       const [drag, setDrag] = useState(null)
-      const unavailable = disabled || options.length < 2
-      // Keep the native range's keyboard order. Defaults and unlisted current
-      // values have no position on the scale of explicit, selectable levels.
-      const levels = options.filter(option => option.value !== null && option.selectable !== false)
-      const fallback = options.find(option => option.value === null && option.selectable !== false)
-      const current = options.find(option => option.value === value) ?? options[0]
+      const levels = options.filter(option => option.selectable !== false)
+      const unavailable = disabled || levels.length < 2
+      // The native range, rendered stops, pointer hit-testing and keyboard
+      // changes all use this same explicit level array. An unlisted current
+      // value may remain visible in the heading, but never changes the range
+      // index or creates an extra slider stop.
+      const current = levels.find(option => option.value === value) ?? options.find(option => option.value === value) ?? levels[0]
       const shown = levels.find(level => level.value === drag?.value) ?? current
-      const index = levels.indexOf(shown)
+      const index = Math.max(0, levels.indexOf(shown))
       const count = levels.length
       const choose = option => {
         if (!unavailable && option && option.selectable !== false && option.value !== value) edit(option.value)
@@ -1565,18 +1563,14 @@ window.__ModuleLoader__.load({
         h('div', { className: 't3mp-control-heading' },
           label,
           shown.selectable === false && h('span', { className: 't3mp-control-current' }, shown.label),
-          fallback && h('button', {
-            type: 'button', className: 't3mp-model-default', disabled: unavailable,
-            'aria-pressed': shown === fallback, onClick: () => choose(fallback),
-          }, t('effort.modelDefault')),
         ),
         count > 0 && h('div', { className: 't3mp-scale', ...pointerHandlers },
           h('input', {
             ref: slider, className: 't3mp-control-slider', 'data-t3mp-control': field,
-            type: 'range', min: 0, max: options.length - 1, step: 1, value: options.indexOf(shown),
+            type: 'range', min: 0, max: Math.max(0, levels.length - 1), step: 1, value: index,
             'aria-label': label, 'aria-valuetext': shown.ariaLabel ?? shown.label,
             'aria-disabled': unavailable || undefined, tabIndex: unavailable ? -1 : undefined,
-            onChange: event => choose(options[event.currentTarget.valueAsNumber]),
+            onChange: event => choose(levels[event.currentTarget.valueAsNumber]),
             onKeyDown(event) {
               if (!RANGE_KEYS.has(event.key)) return
               event.stopPropagation()
@@ -1631,6 +1625,10 @@ window.__ModuleLoader__.load({
 
     function ChevronDownIcon(props) {
       return icon(h('path', { d: 'm6 9 6 6 6-6' }), props)
+    }
+
+    function ReasoningIcon() {
+      return icon(h('path', { d: 'M8 4.5a4 4 0 0 1 6.5 3.1c0 1.8-.9 2.6-2 3.6-.8.7-1.5 1.3-1.5 2.3M9.5 17h5M10 20h4' }), { className: 't3mp-effort-icon' })
     }
 
     function CopyIcon() {
@@ -1740,6 +1738,18 @@ window.__ModuleLoader__.load({
       return tokens % 1000 === 0 ? `${tokens / 1000}K` : String(tokens)
     }
 
+    function modelCapabilityText(model) {
+      const values = []
+      if (model.reasoning?.efforts?.length) values.push(`Reasoning · ${model.reasoning.efforts.length}`)
+      if (validTokens(model.contextWindow)) values.push(compactTokens(model.contextWindow))
+      return values.join(' · ')
+    }
+
+    function qualifiedModelId(provider, model) {
+      const id = `${provider}/${model}`
+      return id.startsWith('magpie/magpie/') ? id.slice('magpie/'.length) : id
+    }
+
     async function copyModelId(id, panel) {
       if (typeof id !== 'string' || !id) return false
       try {
@@ -1762,27 +1772,6 @@ window.__ModuleLoader__.load({
           active?.focus({ preventScroll: true })
         }
       }
-    }
-
-    // Scope the dock targets to this particular InputBar. A session may also
-    // be open in a second view, so sessionId alone cannot identify a target.
-    let dockContext
-    function getDockContext() {
-      return dockContext ??= React.createContext(null)
-    }
-    function ComposerScope({ children }) {
-      const [speed, setSpeed] = useState(null)
-      const [contextWindow, setWindow] = useState(null)
-      const value = useMemo(() => ({ speed, contextWindow, setSpeed, setWindow }), [speed, contextWindow])
-      return h(getDockContext().Provider, { value }, children)
-    }
-    function SpeedDock() {
-      const dock = React.useContext(getDockContext())
-      return dock && h('span', { ref: dock.setSpeed, className: 't3mp-dock' })
-    }
-    function WindowDock() {
-      const dock = React.useContext(getDockContext())
-      return dock && h('span', { ref: dock.setWindow, className: 't3mp-dock t3mp-dock-window' })
     }
 
     const EMPTY_AVAILABILITY = { status: 'idle', providers: EMPTY_LIST }
@@ -2006,7 +1995,6 @@ window.__ModuleLoader__.load({
 
       const [open, setOpen] = useState(false)
       const [guardedBinding, setGuardedBinding] = useState(null)
-      const dock = React.useContext(getDockContext())
       const [menu, setMenu] = useState('models')
       const [showKeys, setShowKeys] = useState(false)
       const [keyboard, setKeyboard] = useState(false)
@@ -2025,9 +2013,7 @@ window.__ModuleLoader__.load({
       const rootRef = useRef(null)
       const triggerRef = useRef(null)
       const effortRef = useRef(null)
-      const speedRef = useRef(null)
-      const windowRef = useRef(null)
-      const activeTrigger = { models: triggerRef, effort: effortRef, speed: speedRef, contextWindow: windowRef }[menu]
+      const activeTrigger = { models: triggerRef, effort: effortRef }[menu]
       const panelRef = useRef(null)
       const searchRef = useRef(null)
       const railRef = useRef(null)
@@ -2260,13 +2246,6 @@ window.__ModuleLoader__.load({
         const effortOptions = reasoning?.efforts
           .filter(level => level.id !== undefined && (efforts === undefined || efforts.includes(level.id)))
           .map(level => ({ value: level.id, label: level.name })) ?? []
-        // Legacy selection keeps its original effective default and list ordering.
-        if (effortOptions.length > 0 && menuBatch) {
-          effortOptions.push({ value: null, label: t('effort.providerDefault') })
-        } else if (effortOptions.length > 0 && reasoning.defaultEffort === undefined
-          && (efforts === undefined || draftMode)) {
-          effortOptions.unshift({ value: null, label: t('effort.providerDefault') })
-        }
         return {
           effort: effortOptions,
           speed: speed?.options.map(value => ({ value, label: t(`speed.${value}`) })) ?? [],
@@ -2289,11 +2268,7 @@ window.__ModuleLoader__.load({
       const speedLabel = busy || shownSpeed === undefined ? undefined : t(`speed.${shownSpeed}`)
       const controlsError = !busy && localAddress !== null && entry?.loadError !== undefined
         ? t(windowLabel || speedLabel ? 'trigger.controlsStale' : 'trigger.controlsError') : undefined
-      const controlLabels = [
-        windowLabel && t('trigger.control', { label: t('contextWindow.row'), value: windowLabel }),
-        speedLabel && t('trigger.control', { label: t('speed.row'), value: speedLabel }),
-        controlsError,
-      ].filter(Boolean)
+      const controlLabels = [controlsError].filter(Boolean)
       const triggerSelection = displaySelection ?? remoteDisplay ?? null
       const triggerRow = currentRow ?? (triggerSelection === null ? undefined
         : rowByKey.get(`${triggerSelection.provider}\u0000${triggerSelection.model}`))
@@ -2486,7 +2461,7 @@ window.__ModuleLoader__.load({
       const copy = useCallback(async (row) => {
         const card = panelRef.current
         if (!card) return
-        const ok = await copyModelId(row.model.id, card)
+        const ok = await copyModelId(qualifiedModelId(row.provider, row.model.id), card)
         if (card === panelRef.current) setCopyStatus({ text: t(ok ? 'model.copied' : 'model.copyFailed') })
       }, [t])
       useEffect(() => {
@@ -2626,7 +2601,6 @@ window.__ModuleLoader__.load({
         if (!open) return
         const onPointerDown = (event) => {
           if (rootRef.current?.contains(event.target) === true) return
-          if (speedRef.current?.contains(event.target) || windowRef.current?.contains(event.target)) return
           if (panelRef.current?.contains(event.target) === true) return
           close(false)
         }
@@ -2686,7 +2660,6 @@ window.__ModuleLoader__.load({
             const focused = document.activeElement
             const root = rootRef.current
             return panelRef.current?.contains(focused) === true || root?.contains(focused) === true ||
-              speedRef.current?.contains(focused) || windowRef.current?.contains(focused) ||
               root?.closest('[data-composer-card], [data-zen-remote="new-conversation"]')?.contains(focused) === true
           },
           toggle,
@@ -2725,7 +2698,7 @@ window.__ModuleLoader__.load({
           window.removeEventListener('scroll', place, true)
           window.removeEventListener('resize', place)
         }
-      }, [open, activeTrigger, dock])
+      }, [open, activeTrigger])
 
       if (!available) return null
 
@@ -2791,10 +2764,10 @@ window.__ModuleLoader__.load({
           railRef.current?.querySelector('button:not(:disabled)')?.focus()
           return
         }
-        const target = event.shiftKey ? windowRef.current : effortRef.current
+        const target = effortRef.current
         if (event.key === 'Tab' && target && !target.disabled && !searching) {
           event.preventDefault()
-          show(event.shiftKey ? 'contextWindow' : 'effort')
+          show('effort')
         }
       }
 
@@ -2814,8 +2787,10 @@ window.__ModuleLoader__.load({
           || (row.unavailable && provider !== row.provider && !isSelected)
         const capacity = compactTokens(isSelected && windowLabel ? shownWindow : row.model.contextWindow)
         const isRecent = recent.includes(row.key)
-        const copyLabel = t('model.copy', { id: row.model.id })
-        const title = `${row.model.name} · ${row.providerName} · ${row.model.id}`
+        const modelId = qualifiedModelId(row.provider, row.model.id)
+        const copyLabel = t('model.copy', { id: modelId })
+        const title = `${modelId} · ${row.model.name}`
+        const capability = modelCapabilityText(row.model)
         return h('div', {
           key: row.key,
           className: ['t3mp-row', isSelected && 't3mp-row-selected',
@@ -2844,7 +2819,12 @@ window.__ModuleLoader__.load({
           },
             h('span', { className: 't3mp-row-provider', role: 'img', 'aria-label': row.providerName, title: row.providerName },
               h(ProviderLogo, { providerId: row.provider, className: 't3mp-row-provider-glyph' })),
-            h('span', { className: 't3mp-row-name' }, row.model.name),
+            h('span', { className: 't3mp-row-meta' },
+              h('span', { className: 't3mp-row-id', title: modelId }, modelId),
+              h('span', { className: 't3mp-row-copy-separator', 'aria-hidden': true }, '·'),
+              h('span', { className: 't3mp-row-name', title: row.model.name }, row.model.name),
+              capability && h('span', { className: 't3mp-row-capabilities' }, capability),
+            ),
             row.unavailable ? h('span', { className: 't3mp-badge' }, t('badge.unavailable')) : null,
             h('span', { className: 't3mp-check-cell' }, isSelected ? h(CheckIcon, { className: 't3mp-check' }) : null),
             h('span', { className: 't3mp-capacity' }, capacity),
@@ -3068,9 +3048,11 @@ window.__ModuleLoader__.load({
           type: 'button', className: `t3mp-control-trigger ${className}`, ref,
           'aria-label': title, title, 'aria-expanded': expanded, 'aria-haspopup': 'dialog',
           disabled: locked || !canOpen, ...extra, onClick: () => openMenu(field),
-        }, field === 'effort' ? h('span', { className: 't3mp-trigger-effort' }, label ?? t('effort.row')) : label ?? t(`${field}.row`),
+        }, field === 'effort'
+          ? h('span', { className: 't3mp-trigger-effort', 'aria-hidden': true }, h(ReasoningIcon))
+          : label ?? t(`${field}.row`),
         h(ChevronDownIcon, { className: expanded ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }))
-        return dock?.[field] && !draftMode ? ReactDOM.createPortal(button, dock[field]) : button
+        return button
       }
 
       return h(React.Fragment, null, h('div', {
@@ -3102,10 +3084,6 @@ window.__ModuleLoader__.load({
           h(ChevronDownIcon, { className: open && modelsOpen ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }),
         ),
         controlTrigger('effort', effortRef, triggerEffort, 't3mp-effort-trigger'),
-        controlTrigger('speed', speedRef, speedLabel, 't3mp-speed-trigger', { 'data-t3mp-speed': speedLabel && shownSpeed }),
-        controlTrigger('contextWindow', windowRef, windowLabel && compactTokens(shownWindow),
-          windowLabel ? 't3mp-window-trigger t3mp-trigger-window' : 't3mp-window-trigger',
-          { 'data-t3mp-window': windowLabel && shownWindow }),
         open ? ReactDOM.createPortal(panel, document.body) : null,
         toast === null ? null : h('div', { key: toast.seq, className: 't3mp-toast', role: 'status' }, toast.text),
       ), confirmDisable ? h(Modal, {
@@ -3133,11 +3111,6 @@ window.__ModuleLoader__.load({
 
     const CSS = `
 .t3mp-root { position: relative; display: flex; align-items: center; min-width: 0; gap: 2px; }
-.t3mp-dock { display: inline-flex; align-items: center; flex: none; }
-.t3mp-dock:empty { display: none; }
-/* The native context meter follows the dock slot in the composer's flex row. */
-.t3mp-dock-window { order: 1; }
-.t3mp-dock:not(:empty)::before { content: '·'; color: var(--dsw-alias-label-tertiary); margin-left: -8px; margin-right: 3px; }
 .t3mp-control-trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: 3px; border: 0; min-width: 0;
   padding: 1px 4px; border-radius: 7px; background: transparent; white-space: nowrap;
@@ -3148,7 +3121,8 @@ window.__ModuleLoader__.load({
 .t3mp-control-trigger:disabled { cursor: default; }
 .t3mp-control-trigger:disabled .t3mp-chevron { visibility: hidden; }
 .t3mp-control-trigger .t3mp-chevron { width: 11px; height: 11px; }
-.t3mp-effort-trigger { height: 28px; font-size: 13px; color: var(--dsw-alias-label-secondary); }
+.t3mp-effort-trigger { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 28px; color: var(--dsw-alias-label-secondary); }
+.t3mp-effort-icon { width: 16px; height: 16px; }
 .t3mp-root .t3mp-control-trigger { flex: none; }
 .t3mp-trigger[aria-expanded=true], .t3mp-control-trigger:is(:enabled:hover, [aria-expanded=true]) {
   color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover);
@@ -3158,9 +3132,6 @@ window.__ModuleLoader__.load({
   .t3mp-control-trigger:not(.t3mp-effort-trigger) { font-size: 11.5px; padding-inline: 1px; }
   .t3mp-control-trigger { gap: 1px; }
   .t3mp-root:has(.t3mp-speed-trigger, .t3mp-window-trigger) .t3mp-control-trigger .t3mp-chevron { display: none; }
-}
-@media (max-width: 480px) {
-  .t3mp-dock .t3mp-control-trigger { font-size: 11.5px; padding-inline: 1px; gap: 1px; }
 }
 
 .t3mp-trigger {
@@ -3262,7 +3233,12 @@ window.__ModuleLoader__.load({
   background: transparent; text-align: left; cursor: pointer;
 }
 .t3mp-pick:disabled { opacity: .55; cursor: not-allowed; }
-.t3mp-row-name { min-width: 0; flex: 1; overflow-wrap: anywhere; font-size: 13px; font-weight: 400; line-height: 17px; letter-spacing: -.12px; }
+.t3mp-row-meta { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; min-width: 0; column-gap: 6px; row-gap: 1px; }
+.t3mp-row-id, .t3mp-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 17px; letter-spacing: -.12px; }
+.t3mp-row-id { flex: 0 1 auto; font-family: var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace); font-weight: 600; }
+.t3mp-row-name { flex: 0 1 auto; max-width: 46%; color: var(--dsw-alias-label-secondary); font-weight: 400; }
+.t3mp-row-copy-separator { flex: none; color: var(--dsw-alias-label-tertiary); }
+.t3mp-row-capabilities { flex-basis: 100%; min-width: 0; overflow: hidden; color: var(--dsw-alias-label-tertiary); font-size: 11px; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
 .t3mp-row-provider { display: inline-flex; flex: none; color: var(--dsw-alias-label-secondary); }
 .t3mp-row-provider-glyph { width: 15px; height: 15px; }
 .t3mp-check-cell { width: 14px; display: inline-flex; flex: none; margin-left: 14px; }
@@ -3298,7 +3274,6 @@ window.__ModuleLoader__.load({
   .t3mp-list { max-height: 326px; }
   .t3mp-pick { min-height: 40px; -webkit-touch-callout: none; user-select: none; }
   .t3mp-touch-hint { display: inline; }
-  .t3mp-footer [role=status] { font-size: 11.5px; }
   .t3mp-rail-button { width: 30px; height: 32px; }
   .t3mp-star { opacity: 1; height: 32px; }
   .t3mp-star .t3mp-clock { display: none; }
@@ -3321,14 +3296,9 @@ window.__ModuleLoader__.load({
   line-height: 16px; font-weight: 550; overflow-wrap: anywhere;
 }
 .t3mp-control-current { color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 400; }
-.t3mp-model-default {
-  margin-left: auto; padding: 3px 6px; font: inherit; font-size: 11px; font-weight: 450; line-height: 15px;
-  cursor: pointer; color: var(--dsw-alias-label-secondary); background: var(--t3mp-soft); border: 0; border-radius: 5px;
-}
-.t3mp-model-default:enabled:hover { box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l3); }
 .t3mp-scale { position: relative; cursor: pointer; touch-action: none; }
 .t3mp-control-slider { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; pointer-events: none; }
-.t3mp-control-slider:focus-visible ~ .t3mp-levels, .t3mp-model-default:focus-visible {
+.t3mp-control-slider:focus-visible ~ .t3mp-levels {
   outline: 2px solid var(--dsw-alias-link); outline-offset: 2px;
 }
 .t3mp-levels { display: flex; align-items: stretch; }
@@ -3393,7 +3363,7 @@ window.__ModuleLoader__.load({
 .t3mp-segmented .t3mp-scale::before { content: ''; position: absolute; inset: -4px 0; }
 .t3mp-segmented .t3mp-levels { background: var(--t3mp-soft); border-radius: 999px; }
 .t3mp-segmented .t3mp-level { flex: 1 1 0; min-height: 22px; border-radius: 999px; font-size: 11.4px; font-variant-numeric: tabular-nums; }
-.t3mp-segmented .t3mp-level[aria-pressed="true"], .t3mp-model-default[aria-pressed="true"] {
+.t3mp-segmented .t3mp-level[aria-pressed="true"] {
   background: var(--t3mp-selected); color: var(--dsw-alias-bg-layer-2); font-weight: 550;
 }
 .t3mp-control-row[aria-disabled="true"] { opacity: 0.55; }
@@ -3775,14 +3745,6 @@ window.__ModuleLoader__.load({
       const SessionPicker = (props) => typeof props.hostId === 'string'
         ? h(RemoteSessionPicker, props)
         : h(LocalSessionPicker, props)
-      ctx.slots.inject('conversation.hero.draftComposer', () => ctx.slots.register({
-        name: 'conversation.hero.draftComposer', id: 't3-model-picker.composer',
-      }, ComposerScope))
-      for (const [id, order, component] of [['speed', 0.5, SpeedDock], ['window', 2, WindowDock]]) {
-        ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
-          name: 'conversation.composer.dock', id: `t3-model-picker.${id}`, order,
-        }, component))
-      }
       ctx.slots.inject('conversation.input.model', () => ctx.slots.register({
         name: 'conversation.input.model',
         // Lower than the shipped seat's default 0: same cell, different
