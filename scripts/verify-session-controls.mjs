@@ -486,6 +486,31 @@ try {
   assert.equal(await page.locator('.t3mp-trigger-label').textContent(), `${provider}/${model}`)
   assert.equal(await page.locator('.t3mp-effort-trigger .t3mp-effort-bar').count(), 6)
   assert.equal(await page.locator('.t3mp-effort-trigger .t3mp-chevron').count(), 1)
+  const effortButtonGeometry = await page.locator('.t3mp-effort-trigger').evaluate(node => {
+    const glyph = node.querySelector('.t3mp-effort-icon')
+    const bars = [...node.querySelectorAll('.t3mp-effort-bar')]
+    const chevron = node.querySelector('.t3mp-chevron')
+    const modelChevron = document.querySelector('.t3mp-trigger .t3mp-chevron')
+    return {
+      button: node.getBoundingClientRect().toJSON(),
+      glyph: glyph?.getBoundingClientRect().toJSON(),
+      bars: bars.map(bar => bar.getBoundingClientRect().toJSON()),
+      chevron: chevron?.getBoundingClientRect().toJSON(),
+      modelChevron: modelChevron?.getBoundingClientRect().toJSON(),
+      chevronStyle: chevron ? { width: getComputedStyle(chevron).width, height: getComputedStyle(chevron).height } : undefined,
+      modelChevronStyle: modelChevron ? { width: getComputedStyle(modelChevron).width, height: getComputedStyle(modelChevron).height } : undefined,
+    }
+  })
+  assert.ok(effortButtonGeometry.button.width >= 40, `effort trigger is too narrow: ${effortButtonGeometry.button.width}`)
+  assert.ok((effortButtonGeometry.glyph?.width ?? 0) >= 18, `effort glyph is clipped: ${effortButtonGeometry.glyph?.width}`)
+  assert.ok(effortButtonGeometry.bars.every(bar => bar.width >= 2 && bar.height >= 5))
+  assert.deepEqual(effortButtonGeometry.chevronStyle, effortButtonGeometry.modelChevronStyle)
+  const effortTicks = await panel.locator('.t3mp-effort .t3mp-tick').evaluateAll(nodes => nodes.map(node => {
+    const style = getComputedStyle(node)
+    return { radius: style.borderRadius, width: style.width, height: style.height }
+  }))
+  assert.ok(effortTicks.length >= 2)
+  assert.ok(effortTicks.every(tick => tick.radius === '50%'))
   assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed], .t3mp-speed-trigger, .t3mp-window-trigger').count(), 0)
   assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 1)
   assert.ok(await panel.getByRole('switch', { name: 'Agent Teams' }).isVisible())

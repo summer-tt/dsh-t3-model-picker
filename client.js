@@ -3118,7 +3118,15 @@ window.__ModuleLoader__.load({
 .t3mp-control-trigger:disabled { cursor: default; }
 .t3mp-control-trigger:disabled .t3mp-chevron { visibility: hidden; }
 .t3mp-control-trigger .t3mp-chevron { width: 11px; height: 11px; }
-.t3mp-effort-trigger { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 28px; color: var(--dsw-alias-label-secondary); }
+.t3mp-effort-trigger {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  width: 42px; min-width: 42px; height: 28px; padding-inline: 4px;
+  color: var(--dsw-alias-label-secondary);
+}
+.t3mp-trigger-effort {
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 18px; width: 18px; min-width: 18px; max-width: none; overflow: visible;
+}
 .t3mp-effort-icon { width: 18px; height: 18px; flex: 0 0 auto; visibility: visible; }
 .t3mp-root .t3mp-control-trigger { flex: none; }
 .t3mp-trigger[aria-expanded=true], .t3mp-control-trigger:is(:enabled:hover, [aria-expanded=true]) {
@@ -3153,7 +3161,7 @@ window.__ModuleLoader__.load({
 .t3mp-trigger > .t3mp-badge { min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; }
 .t3mp-unsaved { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 8px; font-size: 12px; }
 .t3mp-trigger-glyph, .t3mp-trigger-fallback { flex: 0 0 auto; }
-.t3mp-chevron { flex: 0 0 auto; color: var(--dsw-alias-label-caption); transition: transform 120ms ease; }
+.t3mp-chevron { flex: 0 0 auto; width: 11px; height: 11px; color: var(--dsw-alias-label-caption); transition: transform 120ms ease; }
 .t3mp-chevron-open { transform: rotate(180deg); }
 
 .t3mp-badge {
@@ -3343,6 +3351,7 @@ window.__ModuleLoader__.load({
 .t3mp-track:active { cursor: grabbing; }
 .t3mp-effort .t3mp-level:not(:first-child)::before, .t3mp-effort .t3mp-level:not(:last-child)::after {
   content: ''; position: absolute; top: -14px; width: calc(var(--t3mp-spacing) / 2 + 1px); height: 2px;
+  border-radius: 999px;
   background: color-mix(in srgb, var(--dsw-alias-label-primary) 16%, var(--dsw-alias-bg-layer-2));
 }
 .t3mp-level::before { right: 50%; }
@@ -3351,7 +3360,8 @@ window.__ModuleLoader__.load({
 .t3mp-effort .t3mp-level[aria-pressed="true"]::before { background: var(--t3mp-selected); }
 .t3mp-tick {
   position: absolute; left: 50%; top: -13px; transform: translate(-50%, -50%); z-index: 2;
-  width: 6px; height: 6px; border-radius: 50%; background: var(--dsw-alias-label-caption); pointer-events: none;
+  box-sizing: border-box; width: 6px; height: 6px; border-radius: 50% !important;
+  background: var(--dsw-alias-label-caption); pointer-events: none;
 }
 .t3mp-level[data-past] .t3mp-tick { background: var(--t3mp-selected); }
 .t3mp-level[aria-pressed="true"] .t3mp-tick {
