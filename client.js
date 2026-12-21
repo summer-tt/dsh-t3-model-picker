@@ -2722,17 +2722,6 @@ window.__ModuleLoader__.load({
         const getTriggerNode = () => menu === 'models'
           ? triggerRef.current
           : document.querySelector(`[data-t3mp-composer-control="${menu}"]`) ?? dockAnchorRef.current ?? activeTrigger.current
-        const applyCompactSurface = () => {
-          if (menu === 'models' || panelRef.current === null) return
-          const rootStyle = getComputedStyle(document.documentElement)
-          const readToken = (name, fallback) => rootStyle.getPropertyValue(name).trim() || fallback
-          panelRef.current.style.setProperty('background-color', readToken('--dsw-alias-interactive-bg-hover', '#eef1f5'), 'important')
-          panelRef.current.style.setProperty('border', `1px solid ${readToken('--dsw-alias-border-l1', '#e3e7eb')}`, 'important')
-          panelRef.current.style.setProperty('box-shadow', readToken('--dsw-elevation-prominent', '0 5px 20px rgba(21,34,56,.12)'), 'important')
-          panelRef.current.querySelector('[aria-selected="true"]')?.style.setProperty(
-            'background-color', readToken('--dsw-specific-menu', '#fff'), 'important',
-          )
-        }
         const place = () => {
           const triggerNode = getTriggerNode()
           const compactMenu = menu !== 'models'
@@ -2767,7 +2756,6 @@ window.__ModuleLoader__.load({
           setMenuReady(true)
         }
         place()
-        applyCompactSurface()
         const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null
         if (panelRef.current) observer?.observe(panelRef.current)
         const triggerNode = getTriggerNode()
@@ -3101,11 +3089,6 @@ window.__ModuleLoader__.load({
                 role: 'option',
                 'aria-selected': choice.value === value,
                 'aria-pressed': choice.value === value,
-                style: choice.value === value ? {
-                  backgroundColor: 'var(--dsw-specific-menu, #fff)',
-                  color: 'var(--dsw-alias-label-primary)',
-                  fontWeight: 600,
-                } : undefined,
                 disabled: disabled || choice.selectable === false,
                 onClick: () => {
                   edit(field, choice.value)
@@ -3114,15 +3097,13 @@ window.__ModuleLoader__.load({
               }, choice.label)))))
       })()
 
-      const panelStyle = compactControl ? {
-        ...(menuPos ?? { visibility: 'hidden', left: 0, top: 0 }),
-        visibility: menuReady ? 'visible' : 'hidden',
-        backgroundColor: 'var(--dsw-alias-interactive-bg-hover, #eef1f5)',
-        border: '1px solid var(--dsw-alias-border-l1, #e3e7eb)',
-        borderRadius: 13,
-        boxShadow: 'var(--dsw-elevation-prominent, 0 5px 20px rgba(21,34,56,.12))',
-        transform: 'translate(-50%, -50%)',
-      } : { ...(menuPos ?? { left: 0, top: 0 }), visibility: menuReady ? 'visible' : 'hidden' }
+      const panelStyle = compactControl
+        ? {
+            ...(menuPos ?? { visibility: 'hidden', left: 0, top: 0 }),
+            visibility: menuReady ? 'visible' : 'hidden',
+            transform: 'translate(-50%, -50%)',
+          }
+        : { ...(menuPos ?? { left: 0, top: 0 }), visibility: menuReady ? 'visible' : 'hidden' }
       const panel = open && h('div', {
         ref: panelRef,
         className: 't3mp-panel',
@@ -3169,21 +3150,11 @@ window.__ModuleLoader__.load({
           type: 'button', className: `t3mp-control-trigger ${className}`, ref,
           'data-t3mp-composer-control': field,
           'aria-label': title, title, 'aria-expanded': expanded, 'aria-haspopup': 'dialog',
-          disabled: locked || !canOpen, ...extra, onClick: event => {
-            if (field === 'speed') speedRef.current = event.currentTarget
-            if (field === 'contextWindow') windowRef.current = event.currentTarget
-            dockAnchorRef.current = event.currentTarget
+          disabled: locked || !canOpen, ...extra, onClick: () => {
+            if (field === 'speed') speedRef.current = ref.current
+            if (field === 'contextWindow') windowRef.current = ref.current
+            dockAnchorRef.current = ref.current
             openMenu(field)
-            if (field === 'speed' || field === 'contextWindow') {
-              const anchor = event.currentTarget
-              const reposition = () => {
-                const rect = anchor.getBoundingClientRect()
-                if (!panelRef.current) return
-                panelRef.current.style.setProperty('left', `${rect.left + rect.width / 2}px`, 'important')
-                panelRef.current.style.setProperty('top', `${rect.top + rect.height / 2}px`, 'important')
-              }
-              window.requestAnimationFrame(() => window.requestAnimationFrame(reposition))
-            }
           },
         }, label ?? t(`${field}.row`),
         h(ChevronDownIcon, { className: expanded ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }))
@@ -3333,21 +3304,21 @@ window.__ModuleLoader__.load({
 .t3mp-panel:focus { outline: none; }
 .t3mp-panel button { font-family: inherit; }
 .t3mp-panel[data-menu="speed"], .t3mp-panel[data-menu="contextWindow"] {
-  width: max-content; min-width: 0; max-width: calc(100vw - 16px); padding: 6px;
-  border: 1px solid var(--dsw-alias-border-l1) !important; border-radius: 13px;
-  background: color-mix(in srgb, var(--dsw-alias-label-primary) 6%, var(--dsw-alias-bg-layer-2)) !important;
-  box-shadow: var(--dsw-elevation-prominent) !important;
+  width: max-content; min-width: 96px; max-width: min(180px, calc(100vw - 24px)); padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-md);
+  background: var(--dsw-specific-menu); backdrop-filter: var(--dsw-menu-backdrop-filter);
 }
 .t3mp-panel[data-menu="speed"] .t3mp-main,
 .t3mp-panel[data-menu="contextWindow"] .t3mp-main { overflow: visible; flex: none; }
-.t3mp-compact-menu { display: grid; gap: 2px; width: max-content; min-width: 0; }
+.t3mp-compact-menu { display: grid; gap: 2px; width: 100%; min-width: 0; }
 .t3mp-compact-option {
-  display: flex; align-items: center; justify-content: center; width: max-content; height: 29px;
-  padding: 0 8px; border-radius: 7px; color: var(--dsw-alias-label-secondary);
-  background: transparent; font-size: 12.5px; white-space: nowrap;
+  display: flex; align-items: center; justify-content: center; width: 100%; height: 30px;
+  box-sizing: border-box; padding: 0 10px; border: 0; border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-secondary); background: transparent;
+  font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer;
 }
 .t3mp-compact-option:hover, .t3mp-compact-option[aria-selected="true"] {
-  color: var(--dsw-alias-label-primary); background: var(--dsw-specific-menu);
+  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover);
 }
 .t3mp-compact-option[aria-selected="true"] { font-weight: 600; }
 .t3mp-compact-option:disabled { cursor: default; opacity: 0.55; }
@@ -3478,9 +3449,7 @@ window.__ModuleLoader__.load({
 .t3mp-control-current { color: var(--dsw-alias-label-secondary); font-size: 11px; font-weight: 400; }
 .t3mp-scale { position: relative; cursor: pointer; touch-action: none; }
 .t3mp-control-slider { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; pointer-events: none; }
-.t3mp-control-slider:focus-visible ~ .t3mp-levels {
-  outline: 2px solid var(--dsw-alias-link); outline-offset: 2px;
-}
+.t3mp-control-slider:focus-visible ~ .t3mp-levels { outline: none; }
 .t3mp-levels { display: flex; align-items: stretch; }
 .t3mp-level {
   position: relative; display: flex; justify-content: center; align-items: center; min-width: 0;

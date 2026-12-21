@@ -496,7 +496,13 @@ try {
     const popup = page.locator(`.t3mp-panel[data-menu="${field}"]`)
     assert.deepEqual(await popup.locator('.t3mp-compact-option').allTextContents(), expected)
     assert.equal(await popup.locator('.t3mp-control-heading, .t3mp-segmented').count(), 0)
-    assert.ok((await popup.boundingBox()).width <= maxWidth, `popup width ${(await popup.boundingBox()).width}`)
+    const bounds = await popup.boundingBox()
+    assert.ok(bounds)
+    assert.ok(bounds.width <= maxWidth, `popup width ${bounds.width}`)
+    assert.ok(bounds.left >= 0, `${field} popup left overflow: ${JSON.stringify(bounds)}`)
+    assert.ok(bounds.top >= 0, `${field} popup top overflow: ${JSON.stringify(bounds)}`)
+    assert.ok(bounds.right <= page.viewportSize().width, `${field} popup right overflow: ${JSON.stringify(bounds)}`)
+    assert.ok(bounds.bottom <= page.viewportSize().height, `${field} popup bottom overflow: ${JSON.stringify(bounds)}`)
     assert.notEqual(await popup.locator('.t3mp-compact-option[aria-selected="true"]').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)')
     await page.waitForTimeout(50)
     const centers = await page.evaluate(({ field }) => {
@@ -516,6 +522,8 @@ try {
   await openModel()
   await assertCompactDockMenu('contextWindow', ['272K', '500K', '872K'], 120)
   await openModel()
+  await effort.slider.focus()
+  assert.equal(await panel.locator('.t3mp-effort .t3mp-levels').evaluate(node => getComputedStyle(node).outlineStyle), 'none')
   const effortTicks = await panel.locator('.t3mp-effort .t3mp-tick').evaluateAll(nodes => nodes.map(node => {
     const style = getComputedStyle(node)
     return { radius: style.borderRadius, width: style.width, height: style.height }
