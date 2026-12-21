@@ -511,13 +511,32 @@ try {
   }))
   assert.ok(effortTicks.length >= 2)
   assert.ok(effortTicks.every(tick => tick.radius === '50%'))
+  const effortRail = await panel.locator('.t3mp-effort .t3mp-track').evaluate(node => ({
+    progress: getComputedStyle(node).getPropertyValue('--t3mp-progress').trim(),
+    trackWidth: node.getBoundingClientRect().width,
+    before: {
+      content: getComputedStyle(node, '::before').content,
+      width: getComputedStyle(node, '::before').width,
+      height: getComputedStyle(node, '::before').height,
+    },
+    after: {
+      content: getComputedStyle(node, '::after').content,
+      width: getComputedStyle(node, '::after').width,
+      height: getComputedStyle(node, '::after').height,
+    },
+  }))
+  assert.match(effortRail.progress, /%$/)
+  assert.equal(effortRail.before.content, '""')
+  assert.equal(Number.parseFloat(effortRail.before.width), effortRail.trackWidth)
+  assert.equal(effortRail.before.height, '2px')
+  assert.equal(effortRail.after.content, '""')
+  assert.ok(Number.parseFloat(effortRail.after.width) >= 0)
+  assert.equal(effortRail.after.height, '2px')
   const effortSegments = await panel.locator('.t3mp-effort .t3mp-level').evaluateAll(nodes => nodes.map(node => ({
     before: getComputedStyle(node, '::before').content,
     after: getComputedStyle(node, '::after').content,
-    afterWidth: getComputedStyle(node, '::after').width,
   })))
-  assert.ok(effortSegments.slice(0, -1).every(segment => segment.before === 'none' && segment.after !== 'none' && segment.afterWidth !== '0px'))
-  assert.equal(effortSegments.at(-1).after, 'none')
+  assert.ok(effortSegments.every(segment => segment.before === 'none' && segment.after === 'none'))
   assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed], .t3mp-speed-trigger, .t3mp-window-trigger').count(), 0)
   assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 1)
   assert.ok(await panel.getByRole('switch', { name: 'Agent Teams' }).isVisible())
