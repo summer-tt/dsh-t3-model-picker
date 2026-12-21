@@ -68,9 +68,9 @@ model directory. T3 Code is
 
 ## Install
 
-Install T3 `1.1.0+12.0` from Git in the Web or Desktop profile. For Magpie models, pair it with Magpie Connect `0.9.4+4.4` on the session Host to edit reasoning effort during a run. Native providers can use this feature without Magpie Connect.
+Install T3 `1.1.0+13.0` from Git in the Web or Desktop profile. For Magpie models, pair it with Magpie Connect `0.9.4+4.4` on the session Host to edit reasoning effort during a run. Native providers can use this feature without Magpie Connect.
 
-In `1.1.0+12.0`, `1.1.0` identifies the upstream base and `+12.0` identifies the fork revision. Pin the full release tag and verify the resolved commit in the lockfile. `pnpm pack` can strip the revision from the package version.
+In `1.1.0+13.0`, `1.1.0` identifies the upstream base and `+13.0` identifies the fork revision. Pin the full release tag and verify the resolved commit in the lockfile. `pnpm pack` can strip the revision from the package version.
 
 Use `desktop` in place of `web` for the Desktop profile.
 
