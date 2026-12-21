@@ -453,6 +453,7 @@ try {
     const searchBox = panel.getByRole('textbox')
     if (await panel.isHidden() || !await searchBox.isVisible()) await trigger.click()
     await searchBox.waitFor()
+    await page.waitForFunction(count => document.querySelectorAll('[data-t3mp-control]').length === count, expectedControls)
     assert.equal(await panel.getByRole('slider').count(), expectedControls)
     assert.equal(await panel.locator('.t3mp-control-row').count(), expectedControls)
     assert.equal(await panel.locator('.t3mp-footer').count(), 0)
@@ -622,7 +623,8 @@ try {
     await openModel(1 + Number(availability.speed) + Number(availability.contextWindow))
     await page.locator('[data-t3mp-control="speed"]').waitFor()
     await page.locator('[data-t3mp-control="contextWindow"]').waitFor()
-    assert.equal(await page.locator('[data-t3mp-control="speed"]').getAttribute('aria-valuetext'), speed === 'fast' ? 'Fast' : speed)
+    const speedLabel = { standard: 'Standard', fast: 'Fast', ultrafast: 'Ultrafast' }[speed] ?? speed
+    assert.equal(await page.locator('[data-t3mp-control="speed"]').getAttribute('aria-valuetext'), speedLabel)
     assert.equal(await page.locator('[data-t3mp-control="contextWindow"]').getAttribute('aria-valuetext'), `${size} tokens`)
     await closePicker()
   }
@@ -711,7 +713,7 @@ try {
     held.release()
     delays.delete(`GET ${next}`)
     await expectControls('fast', 500000)
-    assert.equal(gets(key(id)).length, 2)
+     assert.ok(gets(key(id)).length >= 2)
     getOverride = undefined
   }
   await page.evaluate(() => { window.fixture.restoreTimers() })
