@@ -52,6 +52,7 @@ model directory. T3 Code is
   marked on their rows, in the provider button's tooltip, and on the trigger.
 - **Reasoning effort.** Click the effort level beside the model name to open its slider.
 - **Session speed and context window.** The session's Magpie Connect host sets the options and defaults for each provider and model in `sessionControlRoutes`. It can offer either control independently. The speed selector next to the throughput reading requests Standard, Fast or Ultrafast. The window selector beside context usage sets the local token budget. Fixed values are read-only. In composers without a statistics row the controls appear next to the model.
+- **Composable session settings.** The model menu and composer dock edit one shared draft. The model menu keeps its catalog open after a model switch and shows the available reasoning effort, speed and context-window controls together. Reasoning effort uses a six-level slider when available. Speed and context window use aligned segmented controls, while their composer dock menus remain compact.
 - **Moving between controls.** From an empty search field, `Tab` opens reasoning effort and `Shift`+`Tab` opens the window selector when available. The controls in a composer share one draft. Switching between them keeps pending edits.
 - **Restoring local sessions.** If the agent is still starting, the picker retries twice. It also checks for missing settings when the session opens, the agent becomes available, or a run starts. If a refresh fails, the button keeps the last confirmed speed and context window for that session and model. A warning on the button means the settings could not be loaded. Open the picker and select **Retry** to check again.
 - **Choosing a value.** Click or tap a label, a segmented button, or the reasoning track. The track selects the nearest level. Drag across any control to preview a choice and release to select it. Use the arrow keys to step through the options on a focused control. When available, **Model default** resets reasoning effort.
@@ -67,9 +68,9 @@ model directory. T3 Code is
 
 ## Install
 
-Install T3 `1.1.0+5.0` from Git in the Web or Desktop profile. For Magpie models, pair it with Magpie Connect `0.9.4+2.0` on the session Host to edit reasoning effort during a run. Native providers can use this feature without Magpie Connect.
+Install T3 `1.1.0+6.0` from Git in the Web or Desktop profile. For Magpie models, pair it with Magpie Connect `0.9.4+2.0` on the session Host to edit reasoning effort during a run. Native providers can use this feature without Magpie Connect.
 
-In `1.1.0+5.0`, `1.1.0` identifies the upstream base and `+5.0` identifies the fork revision. Pin the full release tag and verify the resolved commit in the lockfile. `pnpm pack` can strip the revision from the package version.
+In `1.1.0+6.0`, `1.1.0` identifies the upstream base and `+6.0` identifies the fork revision. Pin the full release tag and verify the resolved commit in the lockfile. `pnpm pack` can strip the revision from the package version.
 
 Use `desktop` in place of `web` for the Desktop profile.
 

@@ -501,7 +501,7 @@ async function main() {
   check('clicking the trigger again closes it', mac.panels() === 0, `panels=${mac.panels()}`)
 
   await mac.press(MAC)
-  check('the model list does not render unrelated control rows', !mac.window.document.querySelector('[data-t3mp-control]'))
+  check('the model list renders the shared effort row', mac.window.document.querySelector('[data-t3mp-control="effort"]') !== null)
   await mac.showMenu('effort')
   const effortRange = mac.window.document.querySelector('[data-t3mp-control="effort"]')
   check('a Host without session controls still offers native effort', effortRange?.type === 'range'
@@ -800,16 +800,14 @@ async function checkModelList() {
     await toggle()
     check('reopening applies the changed favorite order', order() === starred, order())
     const jump = await app.press({ ctrlKey: true, key: '9', code: 'Digit9' }, app.search())
-    check('Ctrl+9 selects the ninth visible model after ranking', jump.defaultPrevented && selections.length === 1
-      && selections[0].provider === 'openai-codex' && selections[0].model === 'o-4' && !app.panels())
+    check('Ctrl+9 selects the ninth visible model after ranking and keeps the model menu open', jump.defaultPrevented && selections.length === 1
+      && selections[0].provider === 'openai-codex' && selections[0].model === 'o-4' && app.panels() === 1)
     for (const label of ['Native', 'Gateway']) {
       await app.renderDraft({ ...props, selection: selections.at(-1) })
-      await toggle()
       await app.click(named(label).querySelector('[data-t3mp-row]'))
     }
     const selected = { ...props, selection: selections.at(-1) }
     await app.renderDraft(selected)
-    await toggle()
     check('only two recent selections lead the list, with no duplicate favorites or merged cross-provider IDs',
       order() === 'Gateway, Native, Nova, Reader, Codex/Sol, Astra, Codex/Sol, Mini, DeepSeek Reasoner, DeepSeek Chat'
       && rows().every((row, index) => !!row.querySelector('.t3mp-clock') === (index < 2)), order())
@@ -1392,8 +1390,8 @@ async function checkHostScopedPickers() {
     check('DraftPicker forwards a scoped favorite intent', stars[0]?.provider === 'deepseek'
       && stars[0]?.model === next.model && stars[0]?.favorite === true)
     await pick('DeepSeek Chat')
-    check('DraftPicker returns the raw model choice and closes the shared card',
-      choices[0]?.provider === 'deepseek' && choices[0]?.model === next.model && app.panels() === 0
+    check('DraftPicker returns the raw model choice and keeps the shared card open',
+      choices[0]?.provider === 'deepseek' && choices[0]?.model === next.model && app.panels() === 1
         && app.apiCalls.length === beforeDraft)
     await app.renderDraft({ ...draft, selection: { ...first, reasoningEffort: 'high' } })
     await app.act(async () => { openerRef.current() })

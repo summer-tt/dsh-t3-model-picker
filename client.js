@@ -1588,7 +1588,10 @@ window.__ModuleLoader__.load({
           }),
           h('div', {
             className: 't3mp-levels', ref: stops,
-            style: segmented ? undefined : { '--t3mp-intervals': Math.max(1, count - 1) },
+            style: segmented ? undefined : {
+              '--t3mp-intervals': Math.max(1, count - 1),
+              '--t3mp-count': count,
+            },
           }, levels.map((level, i) => h('button', {
             key: level.value, type: 'button', className: 't3mp-level', tabIndex: -1, disabled: unavailable,
             'aria-label': level.ariaLabel, 'aria-pressed': i === index,
@@ -2571,9 +2574,12 @@ window.__ModuleLoader__.load({
         }
         if (applySelection !== undefined) {
           if (draftMode) {
-            // A draft can explicitly pin the displayed Host default.
+            // A draft can explicitly pin the displayed Host default. Keep the
+            // model menu open so the shared settings remain visible and the
+            // composer button reflects the selection immediately.
             applySelection(selection)
-            close(true)
+            setMenu('models')
+            searchRef.current?.focus({ preventScroll: true })
           } else applyRemoteSelection(selection)
           return
         }
@@ -2949,8 +2955,12 @@ window.__ModuleLoader__.load({
         speed: editedValues.speed,
         contextWindow: editedValues.contextWindow,
       }
+      const modelsOpen = menu === 'models'
       const keepControls = (nativeRemoteEffort || child) && pendingTarget?.provider === provider && pendingTarget?.model === model
-      const visibleControls = Object.entries(options).filter(([field, choices]) => field === menu && choices.length > (field === 'effort' ? 0 : 1))
+      const visibleControls = Object.entries(options).filter(([field, choices]) => {
+        if (choices.length <= (field === 'effort' ? 0 : 1)) return false
+        return modelsOpen || field === menu
+      })
       const reasons = new Set()
       const controlRows = visibleControls.map(([field, choices]) => {
         const useNativeEffort = field === 'effort' && (draftMode || nativeRemoteEffort || child)
@@ -3015,7 +3025,6 @@ window.__ModuleLoader__.load({
         }, t('action.discardControls')),
       )
 
-      const modelsOpen = menu === 'models'
       const panel = open && h('div', {
         ref: panelRef,
         className: 't3mp-panel',
@@ -3037,17 +3046,15 @@ window.__ModuleLoader__.load({
             ? h('div', { className: 't3mp-status', role: 'status' }, t('status.controlsUnavailable')) : null,
           controlsFeedback,
           busy ? null : saveFeedback,
-          modelsOpen && h('div', { className: 't3mp-footer' },
-            h('span', { role: 'status' }, copyStatus?.text ?? t('group.models', { count: visibleRows.length }),
-              !copyStatus && h('span', { className: 't3mp-touch-hint' }, ` · ${t('model.touchCopy')}`)),
-            hasTeam && h('section', { className: 't3mp-team', 'aria-label': t('team.settings') },
-              h('label', { className: 't3mp-team-row', title: t('team.description') }, t('team.label'),
-                h('input', { className: 't3mp-team-switch', type: 'checkbox', role: 'switch',
-                  checked: teamMode.enabled, disabled: teamLocked, 'aria-describedby': teamDescriptionId,
-                  onChange: event => selectTeam(event.target.checked),
-                })),
-              h('span', { hidden: true, id: teamDescriptionId }, t('team.description')),
-            )),
+          modelsOpen && copyStatus && h('div', { className: 't3mp-copy-status', role: 'status' }, copyStatus.text),
+          modelsOpen && hasTeam && h('section', { className: 't3mp-team t3mp-team-panel', 'aria-label': t('team.settings') },
+            h('label', { className: 't3mp-team-row', title: t('team.description') }, t('team.label'),
+              h('input', { className: 't3mp-team-switch', type: 'checkbox', role: 'switch',
+                checked: teamMode.enabled, disabled: teamLocked, 'aria-describedby': teamDescriptionId,
+                onChange: event => selectTeam(event.target.checked),
+              })),
+            h('span', { hidden: true, id: teamDescriptionId }, t('team.description')),
+          ),
         ),
       )
 
@@ -3333,15 +3340,16 @@ window.__ModuleLoader__.load({
 .t3mp-level[aria-pressed="false"]:is([data-target], :enabled:hover) { color: var(--dsw-alias-link); }
 
 /* Equal spacing when the labels fit. Give longer labels a wider cell on narrow screens. */
-.t3mp-effort { padding: 7px 0 9px; }
+.t3mp-effort { display: grid; grid-template-columns: 83px minmax(0, 1fr); align-items: center; padding: 7px 0 9px; }
 .t3mp-effort .t3mp-control-heading { min-height: 22px; }
 .t3mp-effort .t3mp-scale { container-type: inline-size; }
 .t3mp-effort .t3mp-levels {
-  --t3mp-spacing: calc((100cqw - 34px) / var(--t3mp-intervals));
-  justify-content: space-between; padding-top: 26px; border-radius: 4px;
+  display: grid; grid-template-columns: repeat(var(--t3mp-count), minmax(0, 1fr));
+  --t3mp-spacing: calc(100% / var(--t3mp-intervals));
+  padding-top: 26px; border-radius: 4px;
 }
 .t3mp-effort .t3mp-level {
-  flex: 0 1 34px; min-height: 15px; overflow: visible; letter-spacing: -.012em; font-size: 10.8px;
+  width: 100%; min-height: 15px; overflow: visible; letter-spacing: -.012em; font-size: 10.8px;
 }
 .t3mp-effort .t3mp-level:only-child { margin: auto; }
 .t3mp-effort .t3mp-level-text { flex: none; max-width: calc(var(--t3mp-spacing) + 5px); width: max-content; }
@@ -3391,10 +3399,10 @@ window.__ModuleLoader__.load({
 .t3mp-control-row[aria-disabled="true"] { opacity: 0.55; }
 .t3mp-star[aria-disabled="true"], .t3mp-control-row[aria-disabled="true"] * { cursor: default; }
 .t3mp-team { flex: none; min-width: 0; }
-.t3mp-footer {
-  display: flex; align-items: center; justify-content: space-between; flex: none; gap: 6px;
-  min-height: 41px; padding: 0 3px; margin: 0 11px; border-top: 1px solid var(--dsw-alias-border-l1);
-  font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary);
+.t3mp-copy-status { flex: none; margin: 4px 12px 0; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 18px; }
+.t3mp-team-panel {
+  flex: none; margin: 4px 12px 8px; padding-top: 4px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
 }
 .t3mp-team-row {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;

@@ -452,7 +452,9 @@ try {
   const openModel = async () => {
     await trigger.click()
     await panel.getByRole('textbox').waitFor()
-    assert.equal(await panel.getByRole('slider').count(), 0)
+    assert.equal(await panel.getByRole('slider').count(), 3)
+    assert.equal(await panel.locator('.t3mp-control-row').count(), 3)
+    assert.equal(await panel.locator('.t3mp-footer [role="status"]').count(), 0)
   }
   // Switching menus keeps a single draft until the user submits or closes the picker.
   const openControl = async ({ button, slider }) => {
@@ -1184,6 +1186,15 @@ try {
     window.fixture.render('labeled')
   }, efforts.map((id, i) => ({ id, name: fullCatalog[i] })))
   await openModel()
+  const inlineRows = panel.locator('.t3mp-control-row')
+  const inlineEffortScale = await inlineRows.nth(0).locator('.t3mp-scale').boundingBox()
+  const inlineSpeedScale = await inlineRows.nth(1).locator('.t3mp-scale').boundingBox()
+  const inlineWindowScale = await inlineRows.nth(2).locator('.t3mp-scale').boundingBox()
+  assert.ok(inlineEffortScale && inlineSpeedScale && inlineWindowScale)
+  assert.ok(Math.abs(inlineEffortScale.x - inlineSpeedScale.x) < 0.5)
+  assert.ok(Math.abs(inlineSpeedScale.x - inlineWindowScale.x) < 0.5)
+  assert.ok(Math.abs(inlineEffortScale.width - inlineSpeedScale.width) < 0.5)
+  assert.ok(Math.abs(inlineSpeedScale.width - inlineWindowScale.width) < 0.5)
   // This fixture has no favorites service, so budget separately for its warning.
   const overflow = await panel.locator('.t3mp-main').evaluate(node => {
     const warning = node.querySelector('.t3mp-error')
@@ -1199,6 +1210,12 @@ try {
   assert.equal(await defaultButton.getAttribute('aria-pressed'), 'true')
   assert.doesNotMatch(await panel.innerText(), /\d+\s*档/)
   assert.equal(await row.locator('.t3mp-track').count(), 1)
+  assert.equal(await panel.locator('.t3mp-footer').count(), 0)
+  assert.doesNotMatch(await panel.innerText(), /共\s*\d+\s*个模型/u)
+  const effortHeading = await row.locator('.t3mp-control-heading').boundingBox()
+  const effortScale = await row.locator('.t3mp-scale').boundingBox()
+  assert.ok(effortHeading && effortScale)
+  assert.ok(Math.abs(effortHeading.y + effortHeading.height / 2 - (effortScale.y + effortScale.height / 2)) < 4)
   const segments = panel.locator('.t3mp-segmented')
   const checkSegments = async () => {
     const bars = []
@@ -1222,6 +1239,8 @@ try {
     assert.ok(bars[0].radius >= 11)
   }
   await checkSegments()
+  const speedScale = await segments.first().locator('.t3mp-scale').boundingBox()
+  assert.ok(speedScale)
   const writesBefore = posts().length
   for (const [item, names] of [[effort, fullCatalog], [speed, ['标准', '快速', '极速']], [windowSize, ['272K', '500K', '872K']]]) {
     await openControl(item)
