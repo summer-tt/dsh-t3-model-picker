@@ -1505,6 +1505,16 @@ window.__ModuleLoader__.load({
       const shown = levels.find(level => level.value === drag?.value) ?? current
       const index = Math.max(0, levels.indexOf(shown))
       const count = levels.length
+      const effortLevelStyle = i => {
+        if (segmented || count === 0) return undefined
+        const interval = count === 1 ? 100 : 100 / (count - 1)
+        const left = count === 1 ? 0 : i * interval - interval / 2
+        return {
+          '--t3mp-level-left': `${left}%`,
+          '--t3mp-level-width': `${interval}%`,
+          '--t3mp-tick-left': i === 0 ? 'calc(50% + 3px)' : i === count - 1 ? 'calc(50% - 3px)' : '50%',
+        }
+      }
       const choose = option => {
         if (!unavailable && option && option.selectable !== false && option.value !== value) edit(option.value)
       }
@@ -1516,7 +1526,7 @@ window.__ModuleLoader__.load({
         let distance = Infinity
         for (let i = 0; i < cells.length; i++) {
           // A long label can extend slightly beyond the midpoint between two ticks.
-          const rect = (segmented ? cells[i] : cells[i].lastElementChild).getBoundingClientRect()
+           const rect = (segmented ? cells[i] : cells[i].querySelector('.t3mp-tick')).getBoundingClientRect()
           if (event.clientY >= rect.top && event.clientY <= rect.bottom &&
               event.clientX >= rect.left && event.clientX <= rect.right) return levels[i]
           const delta = Math.abs(event.clientX - rect.left - rect.width / 2)
@@ -1580,9 +1590,9 @@ window.__ModuleLoader__.load({
           !segmented && h('div', {
             className: 't3mp-track', 'aria-hidden': true,
             style: {
-              '--t3mp-rail-start': `${count > 0 ? 50 / count : 0}%`,
-              '--t3mp-rail-span': `${count > 0 ? Math.max(0, count - 1) / count * 100 : 0}%`,
-              '--t3mp-progress': `${count > 0 ? Math.max(0, index) / count * 100 : 0}%`,
+              '--t3mp-rail-start': '0%',
+              '--t3mp-rail-span': '100%',
+              '--t3mp-progress': `${count > 1 ? Math.max(0, index) / (count - 1) * 100 : 0}%`,
             },
           }),
           h('div', {
@@ -1594,6 +1604,7 @@ window.__ModuleLoader__.load({
             },
           }, levels.map((level, i) => h('button', {
             key: level.value, type: 'button', className: 't3mp-level', tabIndex: -1, disabled: unavailable,
+            style: effortLevelStyle(i),
             'aria-label': level.ariaLabel, 'aria-pressed': i === index,
             'data-past': !segmented && i < index || undefined,
             'data-target': !unavailable && hover === level.value ? true : undefined,
@@ -3329,28 +3340,36 @@ window.__ModuleLoader__.load({
 .t3mp-level[aria-pressed="false"]:is([data-target], :enabled:hover) { color: var(--dsw-alias-link); }
 
 /* Equal spacing when the labels fit. Give longer labels a wider cell on narrow screens. */
-.t3mp-effort { display: grid; grid-template-columns: 83px minmax(0, 1fr); align-items: center; padding: 7px 0 9px; }
+.t3mp-effort { display: grid; grid-template-columns: 83px minmax(0, 1fr); align-items: center; padding: 7px 0 9px; overflow-x: clip; }
 .t3mp-effort .t3mp-control-heading { min-height: 22px; }
 .t3mp-effort .t3mp-scale { container-type: inline-size; }
 .t3mp-effort .t3mp-levels {
-  display: grid; grid-template-columns: repeat(var(--t3mp-count), minmax(0, 1fr));
+  position: relative; display: block; height: 15px; overflow: clip;
   padding-top: 26px; border-radius: 4px;
 }
 .t3mp-effort .t3mp-level {
-  width: 100%; min-height: 15px; overflow: visible; letter-spacing: -.012em; font-size: 10.8px; white-space: nowrap; overflow-wrap: normal;
+  position: absolute; left: var(--t3mp-level-left); width: var(--t3mp-level-width);
+  min-height: 15px; overflow: visible; letter-spacing: -.012em; font-size: 10.8px; white-space: nowrap; overflow-wrap: normal;
 }
 .t3mp-effort .t3mp-level:only-child { margin: auto; }
 .t3mp-effort .t3mp-level-text { flex: none; max-width: none; min-width: max-content; width: max-content; white-space: nowrap; }
 .t3mp-effort .t3mp-level:where(:first-child, :last-child) .t3mp-level-text { max-width: none; }
 .t3mp-effort .t3mp-level[aria-pressed="true"] { color: var(--dsw-alias-label-primary); font-weight: 600; }
 @container (max-width: 280px) {
-  .t3mp-effort .t3mp-level { flex: 1 1 auto; font-size: 10px; }
-  .t3mp-effort .t3mp-level-text { flex: 0 0 auto; min-width: max-content; max-width: none; }
+  .t3mp-effort .t3mp-level { font-size: 10px; }
+  .t3mp-effort .t3mp-level-text {
+    flex: 0 0 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  }
+  .t3mp-effort .t3mp-level:where(:first-child, :last-child) .t3mp-level-text {
+    min-width: 0; max-width: 100%;
+  }
 }
 /* Keep the tick positions stable as the active label changes weight. */
 .t3mp-effort .t3mp-level-text::after {
   content: attr(data-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600;
 }
+.t3mp-effort .t3mp-level:first-child .t3mp-level-text { transform: translateX(50%); }
+.t3mp-effort .t3mp-level:last-child .t3mp-level-text { transform: translateX(-50%); }
 .t3mp-track {
   position: absolute; inset: 0 0 auto; height: 26px; z-index: 1;
 }
@@ -3363,16 +3382,16 @@ window.__ModuleLoader__.load({
 .t3mp-track::after { width: var(--t3mp-progress); background: var(--t3mp-selected); }
 .t3mp-track:active { cursor: grabbing; }
 .t3mp-tick {
-  position: absolute; left: 50%; top: -13px; transform: translate(-50%, -50%); z-index: 2;
+  position: absolute; left: var(--t3mp-tick-left, 50%); top: -13px; transform: translate(-50%, -50%); z-index: 2;
   box-sizing: border-box; width: 6px; height: 6px; border-radius: 50% !important;
   clip-path: circle(50%); background: var(--dsw-alias-label-caption); pointer-events: none;
 }
 .t3mp-level[data-past] .t3mp-tick { background: var(--t3mp-selected); }
 .t3mp-level[aria-pressed="true"] .t3mp-tick {
-  width: 12px; height: 12px; background: var(--t3mp-selected); box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-2);
+  width: 12px; height: 12px; background: var(--t3mp-selected);
 }
 .t3mp-effort .t3mp-level:is([data-target], :enabled:hover) .t3mp-tick {
-  background: var(--dsw-alias-link); box-shadow: 0 0 0 4px color-mix(in srgb, var(--dsw-alias-link) 18%, transparent);
+  background: var(--dsw-alias-link);
 }
 
 .t3mp-segmented { display: grid; grid-template-columns: 83px minmax(0, 1fr); align-items: center; padding-top: 11px; }

@@ -511,8 +511,13 @@ try {
   }))
   assert.ok(effortTicks.length >= 2)
   assert.ok(effortTicks.every(tick => tick.radius === '50%'))
+  const effortTickCenters = await panel.locator('.t3mp-effort .t3mp-tick').evaluateAll(nodes => nodes.map(node => {
+    const rect = node.getBoundingClientRect()
+    return rect.left + rect.width / 2
+  }))
   const effortRail = await panel.locator('.t3mp-effort .t3mp-track').evaluate(node => ({
     progress: getComputedStyle(node).getPropertyValue('--t3mp-progress').trim(),
+    left: node.getBoundingClientRect().left,
     trackWidth: node.getBoundingClientRect().width,
     before: {
       content: getComputedStyle(node, '::before').content,
@@ -528,10 +533,10 @@ try {
   }))
   assert.match(effortRail.progress, /%$/)
   assert.equal(effortRail.before.content, '""')
-  const expectedRailStart = effortRail.trackWidth / (2 * effortTicks.length)
-  const expectedRailSpan = effortRail.trackWidth * (effortTicks.length - 1) / effortTicks.length
-  assert.ok(Math.abs(Number.parseFloat(effortRail.before.left) - expectedRailStart) < 0.1)
-  assert.ok(Math.abs(Number.parseFloat(effortRail.before.width) - expectedRailSpan) < 0.1)
+  assert.ok(Math.abs(Number.parseFloat(effortRail.before.left)) < 0.1)
+  assert.ok(Math.abs(Number.parseFloat(effortRail.before.width) - effortRail.trackWidth) < 0.1)
+  assert.ok(Math.abs(effortTickCenters[0] - (effortRail.left + 3)) < 0.1)
+  assert.ok(Math.abs(effortTickCenters.at(-1) - (effortRail.left + effortRail.trackWidth - 3)) < 0.1)
   assert.equal(effortRail.before.height, '2px')
   assert.equal(effortRail.after.content, '""')
   assert.ok(Number.parseFloat(effortRail.after.width) >= 0)
@@ -1350,11 +1355,13 @@ try {
       const rect = node.getBoundingClientRect()
       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
     }))
-    const { x, y } = ticks[0]
-    const end = ticks.at(-1).x
-    const gap = ticks[1].x - x
-    if (isEffort) {
-      assert.ok(ticks.every((tick, j) => Math.abs(tick.x - (x + j * gap)) < 0.1), 'evenly spaced ticks')
+     const { x, y } = ticks[0]
+     const end = ticks.at(-1).x
+     const gap = ticks[1].x - x
+     if (isEffort) {
+       const tickGaps = ticks.slice(1).map((tick, j) => tick.x - ticks[j].x)
+       const nominalGap = tickGaps[1] ?? tickGaps[0]
+       assert.ok(tickGaps.slice(1, -1).every(value => Math.abs(value - nominalGap) < 0.1), 'evenly spaced interior ticks')
       assert.equal(await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.className, { x: x + gap * 0.3, y }), 't3mp-track')
     }
     await page.mouse.move(x + gap * 0.3, y)
@@ -1363,9 +1370,11 @@ try {
     assert.equal(await selected.textContent(), names.at(-1), 'hover leaves the value alone')
     await page.mouse.click(x + gap * 0.3, y)
     assert.equal(await selected.textContent(), names[0])
-    await page.touchscreen.tap(x + gap * 0.7, y - (isEffort ? 9 : 13))
-    assert.equal(await selected.textContent(), names[1])
-    await page.mouse.click(end, y)
+     await page.touchscreen.tap(x + gap * 0.7, y - (isEffort ? 9 : 13))
+     assert.equal(await selected.textContent(), names[1])
+     const endpoint = await (isEffort ? controlRow.locator('.t3mp-tick').last() : levels.last()).boundingBox()
+     const scaleBox = await controlRow.locator('.t3mp-scale').boundingBox()
+     await page.mouse.click(Math.min(endpoint.x + endpoint.width / 2, scaleBox.x + scaleBox.width - 1), endpoint.y + endpoint.height / 2)
     assert.equal(await selected.textContent(), names.at(-1))
     await page.mouse.down()
     await page.mouse.move(x, y + 20, { steps: 5 })
