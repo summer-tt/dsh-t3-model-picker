@@ -2721,7 +2721,8 @@ window.__ModuleLoader__.load({
         setMenuReady(false)
         const getTriggerNode = () => menu === 'models'
           ? triggerRef.current
-          : document.querySelector(`[data-t3mp-composer-control="${menu}"]`) ?? dockAnchorRef.current ?? activeTrigger.current
+          : dockAnchorRef.current ?? activeTrigger.current
+            ?? document.querySelector(`[data-t3mp-composer-control="${menu}"]`)
         const place = () => {
           const triggerNode = getTriggerNode()
           const compactMenu = menu !== 'models'
@@ -2745,17 +2746,18 @@ window.__ModuleLoader__.load({
             ? Math.max(margin + height / 2, Math.min(rect.top + rect.height / 2, window.innerHeight - margin - height / 2))
             : fitsAbove ? undefined : rect.bottom + margin
           const bottom = compactMenu ? undefined : fitsAbove ? window.innerHeight - rect.top + margin : undefined
-          const next = compactMenu ? { left: 0, top: 0, maxHeight } : { left, top, bottom, maxHeight }
-          if (compactMenu && panelRef.current) {
-            panelRef.current.style.setProperty('left', `${left}px`, 'important')
-            panelRef.current.style.setProperty('top', `${top}px`, 'important')
-          }
+          const next = compactMenu ? { left, top, maxHeight } : { left, top, bottom, maxHeight }
           setMenuPos(previous => previous?.left === next.left && previous.top === next.top
             && previous.bottom === next.bottom && previous.maxHeight === next.maxHeight && previous.width === next.width
             ? previous : next)
           setMenuReady(true)
         }
         place()
+        const frame = window.requestAnimationFrame(() => {
+          place()
+          window.requestAnimationFrame(place)
+        })
+        const settleTimer = window.setTimeout(place, 50)
         const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null
         if (panelRef.current) observer?.observe(panelRef.current)
         const triggerNode = getTriggerNode()
@@ -2763,11 +2765,13 @@ window.__ModuleLoader__.load({
         window.addEventListener('scroll', place, true)
         window.addEventListener('resize', place)
         return () => {
+          window.cancelAnimationFrame(frame)
+          window.clearTimeout(settleTimer)
           observer?.disconnect()
           window.removeEventListener('scroll', place, true)
           window.removeEventListener('resize', place)
         }
-      }, [open, activeTrigger])
+      }, [activeTrigger, menu, open])
 
       if (!available) return null
 
@@ -3150,10 +3154,10 @@ window.__ModuleLoader__.load({
           type: 'button', className: `t3mp-control-trigger ${className}`, ref,
           'data-t3mp-composer-control': field,
           'aria-label': title, title, 'aria-expanded': expanded, 'aria-haspopup': 'dialog',
-          disabled: locked || !canOpen, ...extra, onClick: () => {
-            if (field === 'speed') speedRef.current = ref.current
-            if (field === 'contextWindow') windowRef.current = ref.current
-            dockAnchorRef.current = ref.current
+          disabled: locked || !canOpen, ...extra, onClick: event => {
+            if (field === 'speed') speedRef.current = event.currentTarget
+            if (field === 'contextWindow') windowRef.current = event.currentTarget
+            dockAnchorRef.current = event.currentTarget
             openMenu(field)
           },
         }, label ?? t(`${field}.row`),
@@ -3318,7 +3322,8 @@ window.__ModuleLoader__.load({
   font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer;
 }
 .t3mp-compact-option:hover, .t3mp-compact-option[aria-selected="true"] {
-  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12));
 }
 .t3mp-compact-option[aria-selected="true"] { font-weight: 600; }
 .t3mp-compact-option:disabled { cursor: default; opacity: 0.55; }
