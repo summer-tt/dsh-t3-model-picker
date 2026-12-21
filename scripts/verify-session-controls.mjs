@@ -482,6 +482,30 @@ try {
     await item.slider.focus()
     await page.keyboard.press(keyboard)
   }
+  await trigger.click()
+  await panel.waitFor()
+  const openingSamples = await page.evaluate(() => new Promise(resolve => {
+    const samples = []
+    const started = performance.now()
+    const sample = now => {
+      const node = document.querySelector('.t3mp-panel')
+      samples.push({
+        time: now - started,
+        visible: node ? getComputedStyle(node).visibility === 'visible' : false,
+        rows: node?.querySelectorAll('.t3mp-control-row').length ?? 0,
+        height: node?.getBoundingClientRect().height ?? 0,
+      })
+      if (now - started >= 180) resolve(samples)
+      else requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
+  }))
+  assert.ok(openingSamples.some(sample => sample.visible), 'model picker becomes visible while opening')
+  assert.equal(Math.min(...openingSamples.filter(sample => sample.visible).map(sample => sample.rows)), 3,
+    `model controls remain mounted while opening: ${JSON.stringify(openingSamples)}`)
+  const visibleHeights = openingSamples.filter(sample => sample.visible).map(sample => sample.height)
+  assert.ok(Math.max(...visibleHeights) - Math.min(...visibleHeights) < 4,
+    `model picker height remains stable while opening: ${JSON.stringify(openingSamples)}`)
   await openModel()
   const initialPanel = page.locator('.t3mp-panel')
   assert.equal(await initialPanel.getAttribute('style').then(style => style.includes('visibility: visible')), true)

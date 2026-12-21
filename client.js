@@ -3125,7 +3125,7 @@ window.__ModuleLoader__.load({
           compactControl ? null : statusNodes,
           modelsOpen && h('div', { className: 't3mp-list scrollable' }, visibleRows.map(renderModelRow)),
           modelsOpen && empty ? h('div', { className: 't3mp-empty' }, t('empty.models')) : null,
-          compactControl ? null : busy && !keepControls ? null : controlRows,
+          compactControl ? null : busy && !keepControls && !(modelsOpen && draftMode) ? null : controlRows,
           !modelsOpen && !busy && !controlRows.length && !controlsFeedback
             ? h('div', { className: 't3mp-status', role: 'status' }, t('status.controlsUnavailable')) : null,
           compactControl ? null : controlsFeedback,
