@@ -133,7 +133,7 @@ window.__ModuleLoader__.load({
       'trigger.fallback': '选择模型',
       'trigger.loading': '正在加载模型…',
       'trigger.aria': '选择模型，当前 {model}',
-      'trigger.ariaEffort': '选择模型，当前 {model}，推理等级 {effort}',
+      'trigger.ariaEffort': '选择模型，当前 {model}，思考强度 {effort}',
       'badge.unavailable': '不可用',
       'search.placeholder': '搜索全部来源',
       'search.clear': '清空搜索',
@@ -160,7 +160,7 @@ window.__ModuleLoader__.load({
       'error.sessionInUse': '当前会话已被占用，可能是其他正在运行的 DSH 导致的（如其他 dsh web、桌面端），请退出其他正在运行的 DSH 后重试。',
       'action.retry': '重试',
       'action.dismiss': '关闭提示',
-      'effort.row': '推理等级',
+      'effort.row': '思考强度',
       'effort.providerDefault': '默认',
       'speed.row': '速度',
       'speed.standard': '标准',
@@ -1716,7 +1716,7 @@ window.__ModuleLoader__.load({
 
     // ------------------------------------------------------------------- view
 
-    const PANEL_WIDTH = 320
+    const PANEL_WIDTH = 440
     const PANEL_MARGIN = 12
 
     // Persist only deliberate filter changes. Never cache remote model labels,
@@ -3118,8 +3118,8 @@ window.__ModuleLoader__.load({
 .t3mp-control-trigger:disabled { cursor: default; }
 .t3mp-control-trigger:disabled .t3mp-chevron { visibility: hidden; }
 .t3mp-control-trigger .t3mp-chevron { width: 11px; height: 11px; }
-.t3mp-effort-trigger { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 28px; color: var(--dsw-alias-label-secondary); }
-.t3mp-effort-icon { width: 16px; height: 16px; }
+.t3mp-effort-trigger { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 28px; color: var(--dsw-alias-label-secondary); }
+.t3mp-effort-icon { width: 18px; height: 18px; flex: 0 0 auto; visibility: visible; }
 .t3mp-root .t3mp-control-trigger { flex: none; }
 .t3mp-trigger[aria-expanded=true], .t3mp-control-trigger:is(:enabled:hover, [aria-expanded=true]) {
   color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover);
@@ -3259,8 +3259,8 @@ window.__ModuleLoader__.load({
    navigation keep the same column widths without leaving an invisible hit target. */
 .t3mp-copy { grid-column: 2; visibility: hidden; pointer-events: none; }
 .t3mp-copy svg { width: 14px; height: 14px; }
-.t3mp-effort-glyph { display: inline-flex; align-items: flex-end; justify-content: center; gap: 2px; width: 16px; height: 16px; }
-.t3mp-effort-bar { display: block; width: 2px; height: 5px; border-radius: 2px; background: currentColor; opacity: .24; }
+.t3mp-effort-glyph { display: inline-flex; align-items: flex-end; justify-content: center; gap: 1px; width: 18px; height: 18px; }
+.t3mp-effort-bar { display: block; width: 2px; height: 5px; border-radius: 2px; background: currentColor; opacity: .42; }
 .t3mp-effort-bar:nth-child(2) { height: 7px; }
 .t3mp-effort-bar:nth-child(3) { height: 9px; }
 .t3mp-effort-bar:nth-child(4) { height: 11px; }
@@ -3324,16 +3324,16 @@ window.__ModuleLoader__.load({
   padding-top: 26px; border-radius: 4px;
 }
 .t3mp-effort .t3mp-level {
-  width: 100%; min-height: 15px; overflow: visible; letter-spacing: -.012em; font-size: 10.8px;
+  width: 100%; min-height: 15px; overflow: visible; letter-spacing: -.012em; font-size: 10.8px; white-space: nowrap; overflow-wrap: normal;
 }
 .t3mp-effort .t3mp-level:only-child { margin: auto; }
-.t3mp-effort .t3mp-level-text { flex: none; max-width: calc(var(--t3mp-spacing) + 5px); width: max-content; }
-.t3mp-effort .t3mp-level:where(:first-child, :last-child) .t3mp-level-text { max-width: 38px; }
+.t3mp-effort .t3mp-level-text { flex: none; max-width: none; min-width: max-content; width: max-content; white-space: nowrap; }
+.t3mp-effort .t3mp-level:where(:first-child, :last-child) .t3mp-level-text { max-width: none; }
 .t3mp-effort .t3mp-level[aria-pressed="true"] { color: var(--dsw-alias-label-primary); font-weight: 600; }
 @container (max-width: 280px) {
   .t3mp-effort .t3mp-levels { --t3mp-spacing: 100%; }
   .t3mp-effort .t3mp-level { flex: 1 1 auto; font-size: 10px; }
-  .t3mp-effort .t3mp-level-text { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+  .t3mp-effort .t3mp-level-text { flex: 0 0 auto; min-width: max-content; max-width: none; }
 }
 /* Keep the tick positions stable as the active label changes weight. */
 .t3mp-effort .t3mp-level-text::after {

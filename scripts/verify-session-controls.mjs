@@ -1202,9 +1202,11 @@ try {
   await closePicker()
 
   // Exercise the labeled scales with the full catalog and the Chinese locale.
-  const fullCatalog = ['Low', 'Medium', 'High', 'Extra high', 'Max', 'Ultra']
+  // Codex GPT-6.3 Astra's pi-ai thinkingLevelMap ends at max. Ultra is a
+  // separate Codex mode and must come from an explicit model catalog entry.
+  const fullCatalog = ['Low', 'Medium', 'High', 'Extra high', 'Max']
   const previousEfforts = efforts
-  efforts = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+  efforts = ['low', 'medium', 'high', 'xhigh', 'max']
   getOverride = undefined
   await page.setViewportSize({ width: 500, height: 600 })
   await page.evaluate(levels => {
@@ -1213,6 +1215,7 @@ try {
     window.fixture.render('labeled')
   }, efforts.map((id, i) => ({ id, name: fullCatalog[i] })))
   await openModel()
+  await page.waitForFunction(() => document.querySelector('.t3mp-panel')?.offsetWidth >= 400)
   const inlineRows = panel.locator('.t3mp-control-row')
   const inlineEffortScale = await inlineRows.nth(0).locator('.t3mp-scale').boundingBox()
   const inlineSpeedScale = await inlineRows.nth(1).locator('.t3mp-scale').boundingBox()
@@ -1238,6 +1241,11 @@ try {
   assert.equal(await defaultButton.count(), 0)
   assert.doesNotMatch(await panel.innerText(), /\d+\s*档/)
   assert.equal(await row.locator('.t3mp-track').count(), 1)
+  assert.match(await row.locator('.t3mp-control-heading').innerText(), /思考强度/)
+  assert.ok(await row.locator('.t3mp-level-text').evaluateAll(nodes => nodes.every(node => {
+    const style = getComputedStyle(node)
+    return style.whiteSpace === 'nowrap' && node.getBoundingClientRect().height <= 16
+  })))
   assert.equal(await panel.locator('.t3mp-footer').count(), 0)
   assert.doesNotMatch(await panel.innerText(), /共\s*\d+\s*个模型/u)
   const effortHeading = await row.locator('.t3mp-control-heading').boundingBox()
