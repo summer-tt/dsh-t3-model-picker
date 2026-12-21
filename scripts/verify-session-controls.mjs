@@ -483,6 +483,8 @@ try {
     await page.keyboard.press(keyboard)
   }
   await openModel()
+  const initialPanel = page.locator('.t3mp-panel')
+  assert.equal(await initialPanel.getAttribute('style').then(style => style.includes('visibility: visible')), true)
   assert.equal(await panel.getAttribute('aria-label'), 'Model picker')
   assert.equal(await page.locator('.t3mp-trigger-label').textContent(), `${model}:medium`)
   assert.equal(await page.locator('.t3mp-effort-trigger').count(), 0)
