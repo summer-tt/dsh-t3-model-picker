@@ -2044,6 +2044,7 @@ window.__ModuleLoader__.load({
       const [query, setQuery] = useState('')
       const [highlight, setHighlight] = useState(0)
       const [menuPos, setMenuPos] = useState(null)
+      const [menuReady, setMenuReady] = useState(false)
       const [toast, setToast] = useState(null)
 
       const rootRef = useRef(null)
@@ -2716,7 +2717,8 @@ window.__ModuleLoader__.load({
       // Align above the active button, including buttons portaled into the
       // dock. Let short results shrink and remeasure after async data arrives.
       useLayoutEffect(() => {
-        if (!open) { setMenuPos(null); return }
+        if (!open) { setMenuPos(null); setMenuReady(false); return }
+        setMenuReady(false)
         const getTriggerNode = () => menu === 'models'
           ? triggerRef.current
           : document.querySelector(`[data-t3mp-composer-control="${menu}"]`) ?? dockAnchorRef.current ?? activeTrigger.current
@@ -2762,34 +2764,17 @@ window.__ModuleLoader__.load({
           setMenuPos(previous => previous?.left === next.left && previous.top === next.top
             && previous.bottom === next.bottom && previous.maxHeight === next.maxHeight && previous.width === next.width
             ? previous : next)
+          setMenuReady(true)
         }
         place()
         applyCompactSurface()
-        const frame = window.requestAnimationFrame(() => {
-          place()
-          window.requestAnimationFrame(place)
-        })
-        const settleTimer = window.setTimeout(place, 50)
-        const compactMenu = menu !== 'models'
-        const syncCompactCenter = () => {
-          if (!compactMenu || !panelRef.current) return
-          const current = getTriggerNode()?.getBoundingClientRect()
-          if (!current) return
-          panelRef.current.style.setProperty('left', `${current.left + current.width / 2}px`, 'important')
-          panelRef.current.style.setProperty('top', `${current.top + current.height / 2}px`, 'important')
-        }
-        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
-          place()
-          syncCompactCenter()
-        }) : null
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null
         if (panelRef.current) observer?.observe(panelRef.current)
         const triggerNode = getTriggerNode()
         if (triggerNode) observer?.observe(triggerNode)
         window.addEventListener('scroll', place, true)
         window.addEventListener('resize', place)
         return () => {
-          window.cancelAnimationFrame(frame)
-          window.clearTimeout(settleTimer)
           observer?.disconnect()
           window.removeEventListener('scroll', place, true)
           window.removeEventListener('resize', place)
@@ -3131,12 +3116,13 @@ window.__ModuleLoader__.load({
 
       const panelStyle = compactControl ? {
         ...(menuPos ?? { visibility: 'hidden', left: 0, top: 0 }),
+        visibility: menuReady ? 'visible' : 'hidden',
         backgroundColor: 'var(--dsw-alias-interactive-bg-hover, #eef1f5)',
         border: '1px solid var(--dsw-alias-border-l1, #e3e7eb)',
         borderRadius: 13,
         boxShadow: 'var(--dsw-elevation-prominent, 0 5px 20px rgba(21,34,56,.12))',
-        transform: 'translate(-50%, calc(-50% + 33px))',
-      } : menuPos ?? { visibility: 'hidden', left: 0, top: 0 }
+        transform: 'translate(-50%, -50%)',
+      } : { ...(menuPos ?? { left: 0, top: 0 }), visibility: menuReady ? 'visible' : 'hidden' }
       const panel = open && h('div', {
         ref: panelRef,
         className: 't3mp-panel',
