@@ -2619,7 +2619,10 @@ window.__ModuleLoader__.load({
             applySelection(selection)
             setMenu('models')
             searchRef.current?.focus({ preventScroll: true })
-          } else applyRemoteSelection(selection)
+          } else {
+            modelPanelShownRef.current = true
+            applyRemoteSelection(selection)
+          }
           return
         }
         if (binding == null || getBinding() !== binding) return
