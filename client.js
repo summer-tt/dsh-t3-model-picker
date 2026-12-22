@@ -3272,7 +3272,7 @@ window.__ModuleLoader__.load({
           key: choice.value, className: 't3mp-option-measure', 'aria-hidden': true, 'data-label': choice.label,
         })),
         h(ChevronDownIcon, { className: expanded ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }))
-        return dock?.[field] && !draftMode ? ReactDOM.createPortal(button, dock[field]) : button
+        return dock?.[field] ? ReactDOM.createPortal(button, dock[field]) : null
       }
 
       return h(React.Fragment, null, h('div', {

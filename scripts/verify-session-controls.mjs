@@ -335,7 +335,8 @@ async function createPickerPage(hasTouch) {
           useSession: selector => selector({ running, openState, subagent: null }),
           useSessions: selector => selector({ byId: {} }),
         }
-        if (!composers) return root.render(h(seat.component, props))
+        if (!composers) return root.render(h(composerScope, null,
+          h(seat.component, props), docks.map(({ component, options }) => h(component, { key: options.id }))))
         // Match the Host's wrapper. Each occurrence owns a separate composer card.
         root.render(composers.map(({ composerId, locked }) =>
           h(composerScope, { key: composerId },
@@ -459,7 +460,7 @@ try {
     assert.equal(await panel.getByRole('slider').count(), expectedControls)
     assert.equal(await panel.locator('.t3mp-control-row').count(), expectedControls)
     assert.equal(await panel.locator('.t3mp-footer').count(), 0)
-    assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), await page.locator('[data-t3mp-composer-control]').count())
+    assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 0)
   }
   // Switching menus keeps a single draft until the user submits or closes the picker.
   const openControl = async item => {
@@ -609,7 +610,7 @@ try {
   assert.equal(effortRail.after.content, '""')
   assert.ok(Number.parseFloat(effortRail.after.width) >= 0)
   assert.equal(effortRail.after.height, '2px')
-  assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 2)
+  assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 0)
   assert.ok(await panel.getByRole('switch', { name: 'Agent Teams' }).isVisible())
   const teamHelp = await team.evaluate(node => ({
     title: node.closest('[title]')?.title,
@@ -721,7 +722,7 @@ try {
     await page.evaluate(sessionId => window.fixture.render(sessionId, false, true), sessionB + `${enableSpeed}-${enableWindow}`)
      await openModel(1 + Number(enableSpeed) + Number(enableWindow))
      assert.equal(await page.locator('.t3mp-control-row').count(), 1 + Number(enableSpeed) + Number(enableWindow))
-     assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), Number(enableSpeed) + Number(enableWindow))
+     assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), 0)
      await closePicker()
   }
 
@@ -1681,7 +1682,7 @@ try {
       assert.equal(unlisted.contextWindow, undefined)
       await page.evaluate(id => { window.fixture.reset(); window.fixture.render(id, true, true) }, id)
       await waitValue(effort, 'low')
-       assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), Number(enableSpeed) + Number(enableWindow))
+        assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), 0)
       assert.equal(await panel.getByRole('slider').count(), 1)
       await panel.getByRole('button', { name: 'high', exact: true }).click()
       const receipt = page.waitForResponse(response => response.request().method() === 'POST'
