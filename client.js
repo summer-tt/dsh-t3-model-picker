@@ -2802,8 +2802,6 @@ window.__ModuleLoader__.load({
         if (!open) {
           setMenuPos(null)
           setMenuReady(false)
-          modelPanelShownRef.current = false
-          modelPanelForceVisibleRef.current = false
           return
         }
         if (!modelPanelShownRef.current) setMenuReady(false)
