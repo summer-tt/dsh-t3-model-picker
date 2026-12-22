@@ -2481,7 +2481,17 @@ window.__ModuleLoader__.load({
       }, [close, show])
 
       const openMenu = (target) => {
-        if (openRef.current && target === menu) close(true)
+        if (openRef.current && target === menu) {
+          const panelHidden = panelRef.current !== null
+            && getComputedStyle(panelRef.current).visibility === 'hidden'
+          if (panelHidden && modelPanelShownRef.current) {
+            openRef.current = false
+            setOpen(false)
+            window.setTimeout(() => { if (!openRef.current) show(target) }, 0)
+            return
+          }
+          close(true)
+        }
         else show(target)
       }
 
