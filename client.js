@@ -2218,6 +2218,8 @@ window.__ModuleLoader__.load({
       const pendingChanges = Object.assign({}, ...pending.map(batch => batch.changes))
       const pendingWindowId = entry?.inactive ? undefined : confirmed?.pendingWindow?.id
       const draftControls = draftMode && current !== null && record(modelControls) ? modelControls : undefined
+      const draftControlsPending = draftMode && current !== null
+        && typeof onSelectModelControl === 'function' && modelControls === undefined
       const draftSpeed = validControl(draftControls?.speed, speed => SPEEDS.has(speed)) ? draftControls.speed : undefined
       const draftWindow = validControl(draftControls?.contextWindow, validTokens) ? draftControls.contextWindow : undefined
       const values = {
@@ -2750,7 +2752,7 @@ window.__ModuleLoader__.load({
           setMenuPos(previous => previous?.left === next.left && previous.top === next.top
             && previous.bottom === next.bottom && previous.maxHeight === next.maxHeight && previous.width === next.width
             ? previous : next)
-          setMenuReady(true)
+          if (!draftControlsPending) setMenuReady(true)
         }
         place()
         const frame = window.requestAnimationFrame(() => {
@@ -2771,7 +2773,7 @@ window.__ModuleLoader__.load({
           window.removeEventListener('scroll', place, true)
           window.removeEventListener('resize', place)
         }
-      }, [activeTrigger, menu, open])
+      }, [activeTrigger, draftControlsPending, menu, open])
 
       if (!available) return null
 
@@ -3104,10 +3106,10 @@ window.__ModuleLoader__.load({
       const panelStyle = compactControl
         ? {
             ...(menuPos ?? { visibility: 'hidden', left: 0, top: 0 }),
-            visibility: menuReady ? 'visible' : 'hidden',
+            visibility: menuReady && !draftControlsPending ? 'visible' : 'hidden',
             transform: 'translate(-50%, -50%)',
           }
-        : { ...(menuPos ?? { left: 0, top: 0 }), visibility: menuReady ? 'visible' : 'hidden' }
+        : { ...(menuPos ?? { left: 0, top: 0 }), visibility: menuReady && !draftControlsPending ? 'visible' : 'hidden' }
       const panel = open && h('div', {
         ref: panelRef,
         className: 't3mp-panel',
