@@ -1810,25 +1810,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    let dockContext
-    function getDockContext() {
-      return dockContext ??= React.createContext(null)
-    }
-    function ComposerScope({ children }) {
-      const [speed, setSpeed] = useState(null)
-      const [contextWindow, setWindow] = useState(null)
-      const value = useMemo(() => ({ speed, contextWindow, setSpeed, setWindow }), [speed, contextWindow])
-      return h(getDockContext().Provider, { value }, children)
-    }
-    function SpeedDock() {
-      const dock = React.useContext(getDockContext())
-      return dock && h('span', { ref: dock.setSpeed, className: 't3mp-dock' })
-    }
-    function WindowDock() {
-      const dock = React.useContext(getDockContext())
-      return dock && h('span', { ref: dock.setWindow, className: 't3mp-dock t3mp-dock-window' })
-    }
-
     const EMPTY_AVAILABILITY = { status: 'idle', providers: EMPTY_LIST }
     const NO_PROFILE_FAVORITES = createPickerStore(undefined)
     const EMPTY_FAVORITES_STORE = createPickerStore(EMPTY_FAVORITES)
@@ -1851,6 +1832,19 @@ window.__ModuleLoader__.load({
       return catalog == null ? EMPTY_AVAILABILITY
         : { status: 'ready', providers: catalog.routableProviders.filter(originalProvider) }
     }
+
+    let dockContext
+    function getDockContext() {
+      return dockContext ??= React.createContext(null)
+    }
+    function ComposerScope({ children }) {
+      const [speed, setSpeed] = useState(null)
+      const [contextWindow, setWindow] = useState(null)
+      const value = useMemo(() => ({ speed, contextWindow, setSpeed, setWindow }), [speed, contextWindow])
+      return h(getDockContext().Provider, { value }, children)
+    }
+    function SpeedDock() { return null }
+    function WindowDock() { return null }
 
     function LocalSessionPicker(props) {
       const { directory, routable, teamRemote, sessionId, useProjection, useSession, useSessions } = props
@@ -2050,7 +2044,6 @@ window.__ModuleLoader__.load({
 
       const [open, setOpen] = useState(false)
       const [guardedBinding, setGuardedBinding] = useState(null)
-      const dock = React.useContext(getDockContext())
       const [menu, setMenu] = useState('models')
       const [showKeys, setShowKeys] = useState(false)
       const [keyboard, setKeyboard] = useState(false)
@@ -2069,10 +2062,7 @@ window.__ModuleLoader__.load({
 
       const rootRef = useRef(null)
       const triggerRef = useRef(null)
-      const speedRef = useRef(null)
-      const windowRef = useRef(null)
-      const dockAnchorRef = useRef(null)
-      const activeTrigger = { models: triggerRef, speed: speedRef, contextWindow: windowRef }[menu]
+      const activeTrigger = triggerRef
       const panelRef = useRef(null)
       const modelPanelShownRef = useRef(false)
       const modelPanelForceVisibleRef = useRef(false)
@@ -2726,7 +2716,6 @@ window.__ModuleLoader__.load({
         const onPointerDown = (event) => {
           if (rootRef.current?.contains(event.target) === true) return
           if (panelRef.current?.contains(event.target) === true) return
-          if (speedRef.current?.contains(event.target) || windowRef.current?.contains(event.target)) return
           close(false)
         }
         document.addEventListener('pointerdown', onPointerDown, true)
@@ -2785,7 +2774,6 @@ window.__ModuleLoader__.load({
             const focused = document.activeElement
             const root = rootRef.current
             return panelRef.current?.contains(focused) === true || root?.contains(focused) === true ||
-              speedRef.current?.contains(focused) || windowRef.current?.contains(focused) ||
               root?.closest('[data-composer-card], [data-zen-remote="new-conversation"]')?.contains(focused) === true
           },
           toggle,
@@ -2807,8 +2795,7 @@ window.__ModuleLoader__.load({
         if (!modelPanelShownRef.current) setMenuReady(false)
         const getTriggerNode = () => menu === 'models'
           ? triggerRef.current
-          : dockAnchorRef.current ?? activeTrigger.current
-            ?? document.querySelector(`[data-t3mp-composer-control="${menu}"]`)
+          : activeTrigger.current
         let readyTimer = null
         const commitReady = () => {
           if (draftControlsPending || modelMenuPending) return
@@ -3250,29 +3237,6 @@ window.__ModuleLoader__.load({
         ),
       )
 
-      const controlTrigger = (field, ref, label, className, extra = {}) => {
-        if (field !== 'effort' && (draftMode || typeof sessionId !== 'string' || sessionId.length === 0)) return null
-        const choices = options[field]
-        const canOpen = choices.length > (field === 'effort' ? 0 : 1)
-        if (field !== 'effort' && (label === undefined || !canOpen)) return null
-        if (label === undefined && (!canOpen || (busy && !keepControls))) return null
-        const expanded = open && menu === field
-        const title = [t(`${field}.row`), label].filter(Boolean).join(' · ')
-        const button = h('button', {
-          type: 'button', className: `t3mp-control-trigger ${className}`, ref,
-          'data-t3mp-composer-control': field,
-          'aria-label': title, title, 'aria-expanded': expanded, 'aria-haspopup': 'dialog',
-          disabled: locked || !canOpen, ...extra, onClick: event => {
-            if (field === 'speed') speedRef.current = event.currentTarget
-            if (field === 'contextWindow') windowRef.current = event.currentTarget
-            dockAnchorRef.current = event.currentTarget
-            openMenu(field)
-          },
-        }, label ?? t(`${field}.row`),
-        h(ChevronDownIcon, { className: expanded ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }))
-        return dock?.[field] && !draftMode ? ReactDOM.createPortal(button, dock[field]) : button
-      }
-
       return h(React.Fragment, null, h('div', {
         ref: rootRef,
         className: 't3mp-root',
@@ -3301,9 +3265,6 @@ window.__ModuleLoader__.load({
           controlsError && h('span', { 'data-t3mp-controls-error': '', title: controlsError, 'aria-hidden': true }, '!'),
           h(ChevronDownIcon, { className: open && modelsOpen ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }),
         ),
-        controlTrigger('speed', speedRef, speedLabel, 't3mp-speed-trigger', { 'data-t3mp-speed': speedLabel && shownSpeed }),
-        controlTrigger('contextWindow', windowRef, windowLabel && compactTokens(shownWindow),
-          windowLabel ? 't3mp-window-trigger t3mp-trigger-window' : 't3mp-window-trigger'),
         open ? ReactDOM.createPortal(panel, document.body) : null,
         toast === null ? null : h('div', { key: toast.seq, className: 't3mp-toast', role: 'status' }, toast.text),
       ), confirmDisable ? h(Modal, {
@@ -3331,41 +3292,6 @@ window.__ModuleLoader__.load({
 
     const CSS = `
 .t3mp-root { position: relative; display: flex; align-items: center; min-width: 0; gap: 2px; }
-.t3mp-dock { display: inline-flex; align-items: center; flex: none; }
-.t3mp-dock:empty { display: none; }
-.t3mp-dock-window { order: 1; }
-.t3mp-dock:not(:empty)::before { content: '·'; color: var(--dsw-alias-label-tertiary); margin-left: -8px; margin-right: 3px; }
-.t3mp-control-trigger {
-  display: inline-flex; align-items: center; justify-content: center; gap: 3px; border: 0; min-width: 0;
-  padding: 1px 4px; border-radius: 7px; background: transparent; white-space: nowrap;
-  font-family: inherit; font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
-  line-height: 20px; font-weight: 400; font-variant-numeric: tabular-nums;
-  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-caption)); cursor: pointer;
-}
-.t3mp-control-trigger:disabled { cursor: default; }
-.t3mp-control-trigger:disabled .t3mp-chevron { visibility: hidden; }
-.t3mp-control-trigger .t3mp-chevron { width: 11px; height: 11px; }
-.t3mp-effort-trigger {
-  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
-  width: 42px; min-width: 42px; height: 28px; padding-inline: 4px;
-  color: var(--dsw-alias-label-secondary);
-}
-.t3mp-trigger-effort {
-  display: inline-flex; align-items: center; justify-content: center;
-  flex: 0 0 18px; width: 18px; min-width: 18px; max-width: none; overflow: visible;
-}
-.t3mp-effort-icon { width: 18px; height: 18px; flex: 0 0 auto; visibility: visible; }
-.t3mp-root .t3mp-control-trigger { flex: none; }
-.t3mp-trigger[aria-expanded=true], .t3mp-control-trigger:is(:enabled:hover, [aria-expanded=true]) {
-  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover);
-}
-.t3mp-control-trigger:focus-visible { outline: 2px solid var(--dsw-alias-link); outline-offset: -2px; }
-.t3mp-dock .t3mp-control-trigger { font-size: 11.5px; padding-inline: 1px; gap: 1px; }
-@container (max-width: 480px) {
-  .t3mp-control-trigger:not(.t3mp-effort-trigger) { font-size: 11.5px; padding-inline: 1px; }
-  .t3mp-control-trigger { gap: 1px; }
-  .t3mp-root:has(.t3mp-speed-trigger, .t3mp-window-trigger) .t3mp-control-trigger .t3mp-chevron { display: none; }
-}
 
 .t3mp-trigger {
   display: flex; align-items: center; gap: 4px; min-width: 0;
@@ -3381,7 +3307,6 @@ window.__ModuleLoader__.load({
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   display: var(--dsh-composer-model-text-display, block);
 }
-.t3mp-trigger-effort { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t3mp-trigger [data-t3mp-controls-error] {
   flex: none; width: 14px; line-height: 14px; text-align: center; font-size: 11px; font-weight: 700;
   color: var(--dsw-alias-state-warn-primary); border: 1px solid currentColor; border-radius: 50%;
