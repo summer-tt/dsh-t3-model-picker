@@ -520,7 +520,9 @@ try {
   const assertCompactDockMenu = async (field, expected, composer = page) => {
     const button = composer.locator(`[data-t3mp-composer-control="${field}"]`)
     const buttonBounds = await button.boundingBox()
+    const valueBounds = await button.locator('.t3mp-control-value').boundingBox()
     assert.ok(buttonBounds)
+    assert.ok(valueBounds)
     await button.click()
     await page.locator(`.t3mp-panel[data-menu="${field}"]`).waitFor()
     const popup = page.locator(`.t3mp-panel[data-menu="${field}"]`)
@@ -545,13 +547,14 @@ try {
           const text = textBounds(option)
           return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
             fits: text.width > 0 && text.left >= rect.left && text.right <= rect.right,
+            width: text.width,
             textDelta: center(text) - valueCenter }
         }),
       }
     }, field)
     const details = `${field}: ${JSON.stringify({ buttonBounds, bounds, geometry })}`
-    assert.ok(Math.abs(bounds.width - buttonBounds.width) < 0.1, `width ${details}`)
-    assert.ok(Math.abs(bounds.x - buttonBounds.x) < 0.1, `left ${details}`)
+    assert.ok(bounds.width <= Math.max(...geometry.options.map(option => option.width)) + 8, `excess side space ${details}`)
+    assert.ok(Math.abs(bounds.x + bounds.width / 2 - valueBounds.x - valueBounds.width / 2) < 0.1, `text center ${details}`)
     assert.ok(Math.abs(buttonBounds.y - bounds.y - bounds.height - 8) < 0.1, `gap ${details}`)
     assert.ok(Math.abs(geometry.innerCenter - (bounds.x + bounds.width / 2)) < 0.1, `list center ${details}`)
     assert.ok(geometry.options.every(option => option.left >= bounds.x && option.right <= bounds.x + bounds.width
@@ -561,7 +564,9 @@ try {
     assert.ok(bounds.y >= 0, `${field} popup top overflow: ${JSON.stringify(bounds)}`)
     assert.ok(bounds.x + bounds.width <= page.viewportSize().width, `${field} popup right overflow: ${JSON.stringify(bounds)}`)
     assert.ok(bounds.y + bounds.height <= page.viewportSize().height, `${field} popup bottom overflow: ${JSON.stringify(bounds)}`)
-    assert.notEqual(await popup.locator('.t3mp-compact-option[aria-selected="true"]').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)')
+    assert.equal(await popup.locator('.t3mp-compact-option[aria-selected="true"]').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)')
+    await popup.locator('.t3mp-compact-option').first().hover()
+    assert.notEqual(await popup.locator('.t3mp-compact-option').first().evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)')
     if (evidence) console.log(details)
     await popup.locator('.t3mp-compact-option[aria-selected="true"]').click()
     await popup.waitFor({ state: 'hidden' })

@@ -2833,9 +2833,12 @@ window.__ModuleLoader__.load({
           const rect = triggerNode?.getBoundingClientRect()
           if (rect === undefined) return
           const panel = panelRef.current
+          // The chevron and the button's hit area are not part of the value.
+          const value = compactMenu ? triggerNode.querySelector('.t3mp-control-value')?.getBoundingClientRect() ?? rect : null
           const margin = compactMenu ? 8 : PANEL_MARGIN
+          const panelWidth = panel?.getBoundingClientRect().width ?? 0
           const width = compactMenu
-            ? Math.min(rect.width, window.innerWidth)
+            ? panelWidth > 0 ? panelWidth : value.width
             : panel?.offsetWidth ?? PANEL_WIDTH
           const above = rect.top - margin - margin
           const below = window.innerHeight - rect.bottom - margin - margin
@@ -2848,13 +2851,13 @@ window.__ModuleLoader__.load({
           const fitsAbove = above >= height || above >= below
           const maxHeight = Math.max(1, fitsAbove ? above : below)
           const left = compactMenu
-            ? Math.max(0, Math.min(rect.left, window.innerWidth - width))
+            ? Math.max(0, Math.min(value.left + (value.width - width) / 2, window.innerWidth - width))
             : Math.max(PANEL_MARGIN, Math.min(rect.right - width, window.innerWidth - width - PANEL_MARGIN))
           const top = fitsAbove ? undefined : rect.bottom + margin
           const bottom = fitsAbove ? window.innerHeight - rect.top + margin : undefined
-          const next = { left, top, bottom, maxHeight, width: compactMenu ? width : undefined }
+          const next = { left, top, bottom, maxHeight, minWidth: value?.width }
           setMenuPos(previous => previous?.left === next.left && previous.top === next.top
-            && previous.bottom === next.bottom && previous.maxHeight === next.maxHeight && previous.width === next.width
+            && previous.bottom === next.bottom && previous.maxHeight === next.maxHeight && previous.minWidth === next.minWidth
             ? previous : next)
           scheduleReady()
         }
@@ -3267,10 +3270,6 @@ window.__ModuleLoader__.load({
             openMenu(field)
           },
         }, h('span', { className: 't3mp-control-value' }, label ?? t(`${field}.row`)),
-        // Reserve room for longer localized options even when the value is short.
-        choices.map(choice => h('span', {
-          key: choice.value, className: 't3mp-option-measure', 'aria-hidden': true, 'data-label': choice.label,
-        })),
         h(ChevronDownIcon, { className: expanded ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }))
         return dock?.[field] ? ReactDOM.createPortal(button, dock[field]) : null
       }
@@ -3347,10 +3346,6 @@ window.__ModuleLoader__.load({
 .t3mp-control-trigger:disabled { cursor: default; }
 .t3mp-control-trigger:disabled .t3mp-chevron { visibility: hidden; }
 .t3mp-control-value { grid-area: 1 / 1; margin-inline: 11px; }
-.t3mp-option-measure {
-  grid-area: 1 / 1; visibility: hidden; height: 0; padding-inline: 5px; font-size: 12px; font-weight: 600;
-}
-.t3mp-option-measure::before { content: attr(data-label); }
 .t3mp-control-trigger .t3mp-chevron { position: absolute; inset-inline-end: 0; width: 11px; height: 11px; }
 .t3mp-effort-trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: 3px;
@@ -3363,11 +3358,13 @@ window.__ModuleLoader__.load({
 }
 .t3mp-effort-icon { width: 18px; height: 18px; flex: 0 0 auto; visibility: visible; }
 .t3mp-root .t3mp-control-trigger { flex: none; }
-.t3mp-trigger[aria-expanded=true], .t3mp-control-trigger:is(:enabled:hover, [aria-expanded=true]) {
+.t3mp-trigger[aria-expanded=true], .t3mp-control-trigger:enabled:hover {
   color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover);
 }
 .t3mp-control-trigger:focus-visible { outline: 2px solid var(--dsw-alias-link); outline-offset: -2px; }
-.t3mp-dock .t3mp-control-trigger { font-size: 11.5px; }
+.t3mp-dock .t3mp-control-trigger, .t3mp-compact-row .t3mp-compact-option {
+  font-family: var(--dsw-font-family, inherit); font-size: 11.5px; font-weight: 400; font-variant-numeric: tabular-nums;
+}
 @container (max-width: 480px) {
   .t3mp-control-trigger:not(.t3mp-effort-trigger) { font-size: 11.5px; }
   .t3mp-root:has(.t3mp-speed-trigger, .t3mp-window-trigger) .t3mp-control-trigger .t3mp-chevron { display: none; }
@@ -3422,24 +3419,22 @@ window.__ModuleLoader__.load({
 .t3mp-panel:focus { outline: none; }
 .t3mp-panel button { font-family: inherit; }
 .t3mp-panel[data-menu="speed"], .t3mp-panel[data-menu="contextWindow"] {
-  width: max-content; max-width: 100vw; height: max-content; overflow: visible; padding: 4px 2px;
-  border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-md);
-  background: var(--dsw-specific-menu); backdrop-filter: var(--dsw-menu-backdrop-filter);
+  width: max-content; max-width: 100vw; padding: 4px 0;
+  outline: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-sm);
 }
 .t3mp-panel[data-menu="speed"] .t3mp-main,
-.t3mp-panel[data-menu="contextWindow"] .t3mp-main { overflow-y: auto; overflow-x: hidden; flex: none; width: 100%; }
-.t3mp-compact-menu { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; width: 100%; }
+.t3mp-panel[data-menu="contextWindow"] .t3mp-main { overflow-y: auto; overflow-x: hidden; scrollbar-width: none; flex: 0 0 auto; width: max-content; }
+.t3mp-compact-menu { display: grid; gap: 2px; width: max-content; min-width: max-content; }
 .t3mp-compact-option {
   display: flex; align-items: center; justify-content: center; width: 100%; height: 30px;
   box-sizing: border-box; padding: 0; border: 0; border-radius: var(--dsw-radius-sm);
   color: var(--dsw-alias-label-secondary); background: transparent;
-  font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer;
+  white-space: nowrap; cursor: pointer;
 }
-.t3mp-compact-option:hover, .t3mp-compact-option[aria-selected="true"] {
-  color: var(--dsw-alias-label-primary);
+.t3mp-compact-option[aria-selected="true"], .t3mp-compact-option:enabled:hover { color: var(--dsw-alias-label-primary); }
+.t3mp-compact-option:enabled:hover {
   background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, 0.12));
 }
-.t3mp-compact-option[aria-selected="true"] { font-weight: 600; }
 .t3mp-compact-option:disabled { cursor: default; opacity: 0.55; }
 .t3mp-control-row.t3mp-compact-row { margin: 0; }
 .t3mp-compact-row .t3mp-scale { position: relative; width: 100%; touch-action: pan-y; }
