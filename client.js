@@ -947,6 +947,7 @@ window.__ModuleLoader__.load({
       const changes = createPickerStore(0)
       const routes = new Map()
       const entries = new Map()
+      const triggerPresentations = new Map()
       let owner
       let defaultAuthority = {}
       let removalEpoch = 0
@@ -963,7 +964,8 @@ window.__ModuleLoader__.load({
         return true
       }
       const forget = sessionId => {
-        if (entries.delete(sessionId)) notify()
+        const changed = entries.delete(sessionId) || triggerPresentations.delete(sessionId)
+        if (changed) notify()
       }
       return {
         ...changes,
@@ -980,6 +982,7 @@ window.__ModuleLoader__.load({
           if (owner !== undefined) routes.clear()
           defaultAuthority = {}
           entries.clear()
+          triggerPresentations.clear()
           owner = epoch
           notify()
         },
@@ -1003,6 +1006,7 @@ window.__ModuleLoader__.load({
           defaultAuthority = { blocked }
           routes.clear()
           entries.clear()
+          triggerPresentations.clear()
           owner = undefined
           notify()
         },
@@ -1029,6 +1033,21 @@ window.__ModuleLoader__.load({
         read(sessionId) {
           const entry = entries.get(sessionId)
           return entry !== undefined && entry.grant === grant(sessionId) ? entry : undefined
+        },
+        readTriggerPresentation(sessionId) {
+          return triggerPresentations.get(sessionId)
+        },
+        rememberTriggerPresentation(sessionId, presentation) {
+          if (typeof sessionId !== 'string' || presentation?.selection === undefined || typeof presentation.label !== 'string') return
+          const previous = triggerPresentations.get(sessionId)
+          if (previous?.label === presentation.label
+            && previous.selection?.provider === presentation.selection.provider
+            && previous.selection?.model === presentation.selection.model) return
+          triggerPresentations.set(sessionId, presentation)
+          if (triggerPresentations.size > MAX_REMOTE_DISPLAY_ENTRIES) {
+            triggerPresentations.delete(triggerPresentations.keys().next().value)
+          }
+          notify()
         },
         rememberLabel(sessionId, expected, label) {
           if (expected === undefined || entries.get(sessionId) !== expected || expected.grant !== grant(sessionId)) return
@@ -2316,8 +2335,11 @@ window.__ModuleLoader__.load({
         ? t(windowLabel || speedLabel ? 'trigger.controlsStale' : 'trigger.controlsError') : undefined
       const controlLabels = [controlsError].filter(Boolean)
       const triggerSelection = displaySelection ?? remoteDisplay ?? null
+      const cachedTriggerPresentation = remoteControls?.remoteDisplay.readTriggerPresentation(sessionId)
+      const canReuseTriggerPresentation = remoteControls !== undefined && remoteControls.authority.blocked !== true
       const displayTriggerSelection = triggerSelection
-        ?? (state.status === 'loading' && remoteControls?.authority.blocked !== true ? lastTriggerSelectionRef.current : null)
+        ?? (state.status === 'loading' && canReuseTriggerPresentation
+          ? lastTriggerSelectionRef.current ?? cachedTriggerPresentation?.selection ?? null : null)
       useLayoutEffect(() => {
         if (triggerSelection !== null) lastTriggerSelectionRef.current = triggerSelection
         else if (triggerSelection === null && state.status !== 'loading') lastTriggerSelectionRef.current = null
@@ -2358,17 +2380,21 @@ window.__ModuleLoader__.load({
       const loadingPreviousLabel = remoteControls !== undefined && !revokedDisplay
         && remoteControls.authority.blocked !== true && remoteControls.grant !== undefined
         && state.status === 'loading' && triggerSelection === null
-        && lastTriggerLabelSessionRef.current === sessionId ? lastTriggerLabelRef.current : null
+        ? lastTriggerLabelSessionRef.current === sessionId ? lastTriggerLabelRef.current : cachedTriggerPresentation?.label
+        : null
       const displayTriggerLabel = loadingPreviousLabel ?? triggerLabel
       useLayoutEffect(() => {
         if (state.status !== 'loading' && triggerSelection !== null) {
           lastTriggerLabelRef.current = triggerLabel
           lastTriggerLabelSessionRef.current = sessionId
+          if (remoteControls !== undefined && !revokedDisplay && remoteControls.grant !== undefined) {
+            remoteControls.remoteDisplay.rememberTriggerPresentation(sessionId, { selection: triggerSelection, label: triggerLabel })
+          }
         } else if (state.status !== 'loading' && triggerSelection === null) {
           lastTriggerLabelRef.current = null
           lastTriggerLabelSessionRef.current = null
         }
-      }, [sessionId, state.status, triggerLabel, triggerSelection])
+      }, [remoteControls, revokedDisplay, sessionId, state.status, triggerLabel, triggerSelection])
       const triggerAria = waiting
         ? t('trigger.loading')
         : displayTriggerSelection === null
