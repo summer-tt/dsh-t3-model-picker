@@ -623,16 +623,19 @@ async function main() {
     && boundSlider('effort')?.getAttribute('aria-valuetext') === 'Medium')
   await mac.showMenu('models')
   const backTab = await mac.press({ key: 'Tab', shiftKey: true }, mac.search())
-   check('reverse Tab leaves the model picker without composer dock controls', !backTab.defaultPrevented
-     && boundSlider('effort')?.getAttribute('aria-valuetext') === 'Medium'
-     && !mac.controlTrigger('speed') && !mac.controlTrigger('contextWindow'))
+  check('reverse Tab leaves dock controls available without opening a separate effort menu', !backTab.defaultPrevented
+    && boundSlider('effort')?.getAttribute('aria-valuetext') === 'Medium'
+    && mac.controlTrigger('speed') && mac.controlTrigger('contextWindow'))
   await mac.showMenu('speed')
-   check('the model picker retains confirmed speed and context window internally',
-     !mac.controlTrigger('contextWindow') && !mac.controlTrigger('speed'))
+  check('the model picker displays confirmed speed and context window',
+    boundSlider('speed')?.getAttribute('aria-valuetext') === 'Fast'
+    && boundSlider('contextWindow') === null
+    && boundSlider('effort') === null && mac.panels() === 1
+    && mac.controlTrigger('contextWindow') && mac.controlTrigger('speed'))
   await boundInput('speed', 2)
   await mac.press({ key: 'Escape' }, boundSlider('speed'))
-   check('Escape closes the model picker and returns focus to the model trigger', !mac.panels()
-     && mac.window.document.activeElement === mac.window.document.querySelector('.t3mp-trigger'))
+  check('Escape closes the model picker and returns focus to the speed dock trigger', !mac.panels()
+    && mac.window.document.activeElement === mac.controlTrigger('speed'))
   await mac.showMenu('speed')
   check('Escape still discards bound edits', boundChanges.length === 0
     && boundSlider('speed')?.getAttribute('aria-valuetext') === 'Fast')

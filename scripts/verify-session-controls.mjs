@@ -512,7 +512,7 @@ try {
   assert.equal(await panel.getAttribute('aria-label'), 'Model picker')
   assert.equal(await page.locator('.t3mp-trigger-label').textContent(), `${model}:medium`)
   assert.equal(await page.locator('.t3mp-effort-trigger').count(), 0)
-   assert.equal(await page.locator('[data-t3mp-composer-control="speed"], [data-t3mp-composer-control="contextWindow"]').count(), 0)
+  assert.equal(await page.locator('[data-t3mp-composer-control="speed"], [data-t3mp-composer-control="contextWindow"]').count(), 2)
   const assertCompactDockMenu = async (field, expected, maxWidth) => {
     const button = page.locator(`[data-t3mp-composer-control="${field}"]`)
     const buttonBounds = await button.boundingBox()
@@ -554,6 +554,10 @@ try {
     await popup.locator('.t3mp-compact-option[aria-selected="true"]').click()
     await popup.waitFor({ state: 'hidden' })
   }
+  await assertCompactDockMenu('speed', ['Standard', 'Fast', 'Ultrafast'], 120)
+  await openModel()
+  await assertCompactDockMenu('contextWindow', ['272K', '500K', '872K'], 120)
+  await openModel()
   await effort.slider.focus()
   assert.equal(await panel.locator('.t3mp-effort .t3mp-levels').evaluate(node => getComputedStyle(node).outlineStyle), 'none')
   const effortTicks = await panel.locator('.t3mp-effort .t3mp-tick').evaluateAll(nodes => nodes.map(node => {
@@ -594,7 +598,7 @@ try {
   assert.equal(effortRail.after.content, '""')
   assert.ok(Number.parseFloat(effortRail.after.width) >= 0)
   assert.equal(effortRail.after.height, '2px')
-   assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 0)
+  assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 2)
   assert.ok(await panel.getByRole('switch', { name: 'Agent Teams' }).isVisible())
   const teamHelp = await team.evaluate(node => ({
     title: node.closest('[title]')?.title,
@@ -666,7 +670,7 @@ try {
   slow.release()
   assert.equal((await sendOutcome()).ok, true)
   assert.deepEqual(await counts(), [1, 0])
-   assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed], .t3mp-speed-trigger, .t3mp-window-trigger').count(), 0)
+  assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed], .t3mp-speed-trigger, .t3mp-window-trigger').count(), 2)
   delays.delete(`POST ${key(sessionA)}`)
 
   await waitValue(speed, 'Ultrafast')
@@ -706,7 +710,7 @@ try {
     await page.evaluate(sessionId => window.fixture.render(sessionId, false, true), sessionB + `${enableSpeed}-${enableWindow}`)
      await openModel(1 + Number(enableSpeed) + Number(enableWindow))
      assert.equal(await page.locator('.t3mp-control-row').count(), 1 + Number(enableSpeed) + Number(enableWindow))
-      assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), 0)
+     assert.equal(await page.locator('.t3mp-root .t3mp-speed-trigger, .t3mp-root .t3mp-window-trigger').count(), Number(enableSpeed) + Number(enableWindow))
      await closePicker()
   }
 
@@ -1055,7 +1059,7 @@ try {
 
   }
   await openModel()
-   assert.equal(await page.locator('.t3mp-speed-trigger, .t3mp-window-trigger, [data-t3mp-speed], [data-t3mp-window]').count(), 0)
+  assert.equal(await page.locator('.t3mp-speed-trigger, .t3mp-window-trigger, [data-t3mp-speed], [data-t3mp-window]').count(), 2)
   await closePicker()
 
   // ── Optimistic model switch ────────────────────────────────────────────────
@@ -1253,7 +1257,7 @@ try {
   assert.equal((await sendOutcome()).ok, true)
   assert.equal((await counts())[0], turnsBeforeReceipt[0] + 1)
   await expectRemoteSpeed('ultrafast')
-   assert.equal(await page.locator('[data-t3mp-window], [data-t3mp-speed]').count(), 0)
+  assert.ok(await page.locator('[data-t3mp-window], [data-t3mp-speed]').count() >= 1)
   assert.match(await page.locator('.t3mp-trigger').getAttribute('aria-label'), /reasoning effort/i)
   assert.equal(await page.locator('.t3mp-effort-trigger').count(), 0)
   delays.delete(`POST ${remoteKey}`)
@@ -1528,7 +1532,7 @@ try {
       await card.locator('.t3mp-trigger').waitFor()
       assert.equal(await card.locator('.t3mp-effort-trigger').count(), 0)
     }
-     assert.equal(await page.locator('.t3mp-speed-trigger, .t3mp-window-trigger').count(), 0)
+    assert.equal(await page.locator('.t3mp-speed-trigger, .t3mp-window-trigger').count(), 4)
 
   if (process.env.T3_TEST_MAGPIE_DIR) {
     const { apply } = await import(pathToFileURL(join(process.env.T3_TEST_MAGPIE_DIR, 'lib/index.js')))
