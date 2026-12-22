@@ -2058,6 +2058,8 @@ window.__ModuleLoader__.load({
       const searchRef = useRef(null)
       const railRef = useRef(null)
       const lastTriggerSelectionRef = useRef(null)
+      const lastTriggerLabelRef = useRef(null)
+      const lastTriggerLabelSessionRef = useRef(null)
       const rowRefs = useRef([])
       const toastSeq = useRef(0)
       const lastActionRef = useRef('load')
@@ -2315,9 +2317,9 @@ window.__ModuleLoader__.load({
       const controlLabels = [controlsError].filter(Boolean)
       const triggerSelection = displaySelection ?? remoteDisplay ?? null
       const displayTriggerSelection = triggerSelection
-        ?? (state.status === 'loading' ? lastTriggerSelectionRef.current : null)
+        ?? (state.status === 'loading' && remoteControls?.authority.blocked !== true ? lastTriggerSelectionRef.current : null)
       useLayoutEffect(() => {
-        if (triggerSelection !== null && state.status !== 'loading') lastTriggerSelectionRef.current = triggerSelection
+        if (triggerSelection !== null) lastTriggerSelectionRef.current = triggerSelection
         else if (triggerSelection === null && state.status !== 'loading') lastTriggerSelectionRef.current = null
       }, [state.status, triggerSelection])
       const triggerRow = currentRow ?? (triggerSelection === null ? undefined
@@ -2353,9 +2355,23 @@ window.__ModuleLoader__.load({
       }, [busy, cachedLabel, confirmed, currentRow, displayEffort, displayReasoning, entry?.inactive, liveBatch,
         modelLabel, projectedEffort, rememberLabel, remoteDisplay, revokedDisplay])
       const triggerLabel = triggerEffortId === undefined ? modelLabel : `${modelLabel}:${triggerEffortId}`
+      const loadingPreviousLabel = remoteControls !== undefined && !revokedDisplay
+        && remoteControls.authority.blocked !== true && remoteControls.grant !== undefined
+        && state.status === 'loading' && triggerSelection === null
+        && lastTriggerLabelSessionRef.current === sessionId ? lastTriggerLabelRef.current : null
+      const displayTriggerLabel = loadingPreviousLabel ?? triggerLabel
+      useLayoutEffect(() => {
+        if (state.status !== 'loading' && triggerSelection !== null) {
+          lastTriggerLabelRef.current = triggerLabel
+          lastTriggerLabelSessionRef.current = sessionId
+        } else if (state.status !== 'loading' && triggerSelection === null) {
+          lastTriggerLabelRef.current = null
+          lastTriggerLabelSessionRef.current = null
+        }
+      }, [sessionId, state.status, triggerLabel, triggerSelection])
       const triggerAria = waiting
         ? t('trigger.loading')
-        : triggerSelection === null
+        : displayTriggerSelection === null
           ? t('trigger.fallback')
           : triggerEffort === undefined
             ? t('trigger.aria', { model: modelLabel })
@@ -3226,14 +3242,14 @@ window.__ModuleLoader__.load({
           'aria-label': [triggerAria, ...controlLabels, triggerProviderName].filter(Boolean).join(' · '),
           'aria-haspopup': 'dialog',
           'aria-expanded': open && modelsOpen,
-          title: [triggerLabel, ...controlLabels, triggerProviderName, locked ? t('status.controlsUnavailable') : toggleLabel()].filter(Boolean).join(' · '),
+          title: [displayTriggerLabel, ...controlLabels, triggerProviderName, locked ? t('status.controlsUnavailable') : toggleLabel()].filter(Boolean).join(' · '),
           disabled: locked,
           onClick: () => openMenu('models'),
         },
           displayTriggerSelection !== null
             ? h(ProviderLogo, { providerId: displayTriggerSelection.provider, className: 't3mp-trigger-glyph' })
             : h(ChevronDownIcon, { className: 't3mp-trigger-fallback' }),
-          h('span', { className: 't3mp-trigger-label' }, triggerLabel),
+          h('span', { className: 't3mp-trigger-label' }, displayTriggerLabel),
           triggerUnavailable
             ? h('span', { className: 't3mp-badge' }, t('badge.unavailable'))
             : null,
