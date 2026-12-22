@@ -3550,6 +3550,8 @@ window.__ModuleLoader__.load({
 .t3mp-level[aria-pressed="true"] .t3mp-tick {
   width: 12px; height: 12px; background: var(--t3mp-selected);
 }
+.t3mp-effort .t3mp-level:first-child[aria-pressed="true"] .t3mp-tick { transform: translate(calc(-50% + 3px), -50%); }
+.t3mp-effort .t3mp-level:last-child[aria-pressed="true"] .t3mp-tick { transform: translate(calc(-50% - 3px), -50%); }
 .t3mp-effort .t3mp-level:is([data-target], :enabled:hover) .t3mp-tick {
   background: var(--dsw-alias-link);
 }

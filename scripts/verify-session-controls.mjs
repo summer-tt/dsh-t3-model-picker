@@ -566,10 +566,10 @@ try {
   }))
   assert.ok(effortTicks.length >= 2)
   assert.ok(effortTicks.every(tick => tick.radius === '50%'))
-  const effortTickCenters = await panel.locator('.t3mp-effort .t3mp-tick').evaluateAll(nodes => nodes.map(node => {
-    const rect = node.getBoundingClientRect()
-    return rect.left + rect.width / 2
-  }))
+   const effortTickCenters = await panel.locator('.t3mp-effort .t3mp-tick').evaluateAll(nodes => nodes.map(node => {
+     const rect = node.getBoundingClientRect()
+     return { center: rect.left + rect.width / 2, selected: node.closest('.t3mp-level')?.getAttribute('aria-pressed') === 'true' }
+   }))
   const effortRail = await panel.locator('.t3mp-effort .t3mp-track').evaluate(node => ({
     progress: getComputedStyle(node).getPropertyValue('--t3mp-progress').trim(),
     left: node.getBoundingClientRect().left,
@@ -590,8 +590,10 @@ try {
   assert.equal(effortRail.before.content, '""')
   assert.ok(Math.abs(Number.parseFloat(effortRail.before.left)) < 0.1)
   assert.ok(Math.abs(Number.parseFloat(effortRail.before.width) - effortRail.trackWidth) < 0.1)
-  assert.ok(Math.abs(effortTickCenters[0] - (effortRail.left + 3)) < 0.1)
-  assert.ok(Math.abs(effortTickCenters.at(-1) - (effortRail.left + effortRail.trackWidth - 3)) < 0.1)
+   const firstExpected = effortTickCenters[0].selected ? effortRail.left + 6 : effortRail.left + 3
+   const lastExpected = effortTickCenters.at(-1).selected ? effortRail.left + effortRail.trackWidth - 6 : effortRail.left + effortRail.trackWidth - 3
+   assert.ok(Math.abs(effortTickCenters[0].center - firstExpected) < 0.1)
+   assert.ok(Math.abs(effortTickCenters.at(-1).center - lastExpected) < 0.1)
   assert.equal(effortRail.before.height, '2px')
   assert.equal(effortRail.after.content, '""')
   assert.ok(Number.parseFloat(effortRail.after.width) >= 0)
@@ -1404,8 +1406,14 @@ try {
      } else {
        await levels.last().click({ force: true })
      }
-    assert.equal(await selected.textContent(), names.at(-1))
-    await controlRow.scrollIntoViewIfNeeded()
+     assert.equal(await selected.textContent(), names.at(-1))
+     await controlRow.scrollIntoViewIfNeeded()
+     if (isEffort) {
+       const endBounds = await selected.locator('.t3mp-tick').boundingBox()
+       const railBounds = await track.boundingBox()
+       assert.ok(endBounds && railBounds && endBounds.x >= railBounds.x - 0.5
+         && endBounds.x + endBounds.width <= railBounds.x + railBounds.width + 0.5, `right endpoint tick stays inside the effort rail: ${JSON.stringify({ endBounds, railBounds })}`)
+     }
     const ticks = await controlRow.locator(isEffort ? '.t3mp-tick' : '.t3mp-level').evaluateAll(nodes => nodes.map(node => {
       const rect = node.getBoundingClientRect()
       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
@@ -1423,8 +1431,14 @@ try {
     await controlRow.locator('.t3mp-level[data-target]').first().waitFor()
     assert.equal(await controlRow.locator('.t3mp-level[data-target]').textContent(), names[0])
     assert.equal(await selected.textContent(), names.at(-1), 'hover leaves the value alone')
-    await page.mouse.click(x + gap * 0.3, y)
-    assert.equal(await selected.textContent(), names[0])
+     await page.mouse.click(x + gap * 0.3, y)
+     assert.equal(await selected.textContent(), names[0])
+     if (isEffort) {
+       const startBounds = await selected.locator('.t3mp-tick').boundingBox()
+       const railBounds = await track.boundingBox()
+       assert.ok(startBounds && railBounds && startBounds.x >= railBounds.x - 0.5
+         && startBounds.x + startBounds.width <= railBounds.x + railBounds.width + 0.5, 'left endpoint tick stays inside the effort rail')
+     }
      await page.touchscreen.tap(x + gap * 0.7, y - (isEffort ? 9 : 13))
      assert.equal(await selected.textContent(), names[1])
      const endpoint = await (isEffort ? controlRow.locator('.t3mp-tick').last() : levels.last()).boundingBox()
