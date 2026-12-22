@@ -39,6 +39,7 @@ window.__ModuleLoader__.load({
     const SESSION_HOST_ROUTE = '/_dsh/zen-remote/client/session-host'
     const EMPTY_LIST = []
     const EMPTY_PENDING = new Set()
+    const TRIGGER_PRESENTATION_CACHE = new Map()
 
     function originalProvider(provider) {
       return typeof provider === 'string' && provider.length > 0 && !provider.startsWith('zr~')
@@ -2336,10 +2337,12 @@ window.__ModuleLoader__.load({
       const controlLabels = [controlsError].filter(Boolean)
       const triggerSelection = displaySelection ?? remoteDisplay ?? null
       const cachedTriggerPresentation = remoteControls?.remoteDisplay.readTriggerPresentation(sessionId)
-      const canReuseTriggerPresentation = remoteControls !== undefined && remoteControls.authority.blocked !== true
+      const commonTriggerPresentation = TRIGGER_PRESENTATION_CACHE.get(sessionId)
+      const canReuseTriggerPresentation = remoteControls === undefined || remoteControls.authority.blocked !== true
       const displayTriggerSelection = triggerSelection
         ?? (state.status === 'loading' && canReuseTriggerPresentation
-          ? lastTriggerSelectionRef.current ?? cachedTriggerPresentation?.selection ?? null : null)
+          ? lastTriggerSelectionRef.current ?? cachedTriggerPresentation?.selection
+            ?? commonTriggerPresentation?.selection ?? null : null)
       useLayoutEffect(() => {
         if (triggerSelection !== null) lastTriggerSelectionRef.current = triggerSelection
         else if (triggerSelection === null && state.status !== 'loading') lastTriggerSelectionRef.current = null
@@ -2377,22 +2380,31 @@ window.__ModuleLoader__.load({
       }, [busy, cachedLabel, confirmed, currentRow, displayEffort, displayReasoning, entry?.inactive, liveBatch,
         modelLabel, projectedEffort, rememberLabel, remoteDisplay, revokedDisplay])
       const triggerLabel = triggerEffortId === undefined ? modelLabel : `${modelLabel}:${triggerEffortId}`
-      const loadingPreviousLabel = remoteControls !== undefined && !revokedDisplay
-        && remoteControls.authority.blocked !== true && remoteControls.grant !== undefined
+      const loadingPreviousLabel = canReuseTriggerPresentation && !revokedDisplay
+        && (remoteControls === undefined || remoteControls.grant !== undefined)
         && state.status === 'loading' && triggerSelection === null
-        ? lastTriggerLabelSessionRef.current === sessionId ? lastTriggerLabelRef.current : cachedTriggerPresentation?.label
+        ? lastTriggerLabelSessionRef.current === sessionId
+          ? lastTriggerLabelRef.current : cachedTriggerPresentation?.label ?? commonTriggerPresentation?.label
         : null
       const displayTriggerLabel = loadingPreviousLabel ?? triggerLabel
       useLayoutEffect(() => {
+        if (remoteControls?.authority.blocked === true || revokedDisplay) {
+          lastTriggerLabelRef.current = null
+          lastTriggerLabelSessionRef.current = null
+          TRIGGER_PRESENTATION_CACHE.delete(sessionId)
+          return
+        }
         if (state.status !== 'loading' && triggerSelection !== null) {
           lastTriggerLabelRef.current = triggerLabel
           lastTriggerLabelSessionRef.current = sessionId
+          if (!busy) TRIGGER_PRESENTATION_CACHE.set(sessionId, { selection: triggerSelection, label: triggerLabel })
           if (remoteControls !== undefined && !revokedDisplay && remoteControls.grant !== undefined) {
             remoteControls.remoteDisplay.rememberTriggerPresentation(sessionId, { selection: triggerSelection, label: triggerLabel })
           }
         } else if (state.status !== 'loading' && triggerSelection === null) {
           lastTriggerLabelRef.current = null
           lastTriggerLabelSessionRef.current = null
+          TRIGGER_PRESENTATION_CACHE.delete(sessionId)
         }
       }, [remoteControls, revokedDisplay, sessionId, state.status, triggerLabel, triggerSelection])
       const triggerAria = waiting

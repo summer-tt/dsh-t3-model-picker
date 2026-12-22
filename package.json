@@ -1,6 +1,6 @@
 {
   "name": "dsh-t3-model-picker",
-  "version": "1.2.0+1.15",
+  "version": "1.2.0+1.16",
   "x-fork": {
     "upstream": "yusufameri/dsh-t3-model-picker",
     "upstreamVersion": "1.1.0",
