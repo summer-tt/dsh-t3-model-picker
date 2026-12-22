@@ -338,8 +338,11 @@ async function createPickerPage(hasTouch) {
         if (!composers) return root.render(h(seat.component, props))
         // Match the Host's wrapper. Each occurrence owns a separate composer card.
         root.render(composers.map(({ composerId, locked }) =>
-          h('section', { key: composerId, 'data-composer': composerId },
-            h('div', { 'data-composer-card': '' }, h(seat.component, { ...props, composerId, locked })),
+          h(composerScope, { key: composerId },
+            h('section', { 'data-composer': composerId },
+              h('div', { 'data-composer-card': '' }, h(seat.component, { ...props, composerId, locked })),
+              docks.map(({ component, options }) => h(component, { key: options.id })),
+            ),
           ),
         ))
       },
@@ -513,8 +516,8 @@ try {
   assert.equal(await page.locator('.t3mp-trigger-label').textContent(), `${model}:medium`)
   assert.equal(await page.locator('.t3mp-effort-trigger').count(), 0)
   assert.equal(await page.locator('[data-t3mp-composer-control="speed"], [data-t3mp-composer-control="contextWindow"]').count(), 2)
-  const assertCompactDockMenu = async (field, expected, maxWidth) => {
-    const button = page.locator(`[data-t3mp-composer-control="${field}"]`)
+  const assertCompactDockMenu = async (field, expected, composer = page) => {
+    const button = composer.locator(`[data-t3mp-composer-control="${field}"]`)
     const buttonBounds = await button.boundingBox()
     assert.ok(buttonBounds)
     await button.click()
@@ -522,44 +525,49 @@ try {
     const popup = page.locator(`.t3mp-panel[data-menu="${field}"]`)
     assert.deepEqual(await popup.locator('.t3mp-compact-option').allTextContents(), expected)
     assert.equal(await popup.locator('.t3mp-control-heading, .t3mp-segmented').count(), 0)
-    if (evidence) await popup.screenshot({ path: join(evidence, `C3-${field}.png`), caret: 'hide' })
+    if (evidence) await popup.screenshot({ path: join(evidence, `C3-${field}-${expected[0]}-${composer === page ? 'inline' : 'dock'}.png`), caret: 'hide' })
     const bounds = await popup.boundingBox()
     assert.ok(bounds)
-    const optionBounds = await popup.locator('.t3mp-compact-option').evaluateAll(nodes => nodes.map(node => {
-      const rect = node.getBoundingClientRect()
-      return { x: rect.x, y: rect.y, width: rect.width, height: rect.height, text: node.textContent }
-    }))
-    assert.ok(optionBounds.every(option => option.x >= bounds.x
-      && option.x + option.width <= bounds.x + bounds.width
-      && option.y >= bounds.y && option.y + option.height <= bounds.y + bounds.height),
-    `${field} option overflow: ${JSON.stringify({ bounds, optionBounds })}`)
-    assert.ok(bounds.width <= maxWidth, `popup width ${bounds.width}`)
+    const geometry = await popup.evaluate((panel, field) => {
+      const center = rect => rect.left + rect.width / 2
+      const textBounds = node => {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        return range.getBoundingClientRect()
+      }
+      const value = document.querySelector(`[data-t3mp-composer-control="${field}"][aria-expanded="true"] .t3mp-control-value`)
+      const valueCenter = center(textBounds(value))
+      return {
+        innerCenter: center(panel.querySelector('.t3mp-compact-menu').getBoundingClientRect()),
+        options: Array.from(panel.querySelectorAll('.t3mp-compact-option'), option => {
+          const rect = option.getBoundingClientRect()
+          const text = textBounds(option)
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
+            fits: text.width > 0 && text.left >= rect.left && text.right <= rect.right,
+            textDelta: center(text) - valueCenter }
+        }),
+      }
+    }, field)
+    const details = `${field}: ${JSON.stringify({ buttonBounds, bounds, geometry })}`
+    assert.ok(Math.abs(bounds.width - buttonBounds.width) < 0.1, `width ${details}`)
+    assert.ok(Math.abs(bounds.x - buttonBounds.x) < 0.1, `left ${details}`)
+    assert.ok(Math.abs(buttonBounds.y - bounds.y - bounds.height - 8) < 0.1, `gap ${details}`)
+    assert.ok(Math.abs(geometry.innerCenter - (bounds.x + bounds.width / 2)) < 0.1, `list center ${details}`)
+    assert.ok(geometry.options.every(option => option.left >= bounds.x && option.right <= bounds.x + bounds.width
+      && option.top >= bounds.y && option.bottom <= bounds.y + bounds.height && option.fits
+      && Math.abs(option.textDelta) < 0.1), `option alignment ${details}`)
     assert.ok(bounds.x >= 0, `${field} popup left overflow: ${JSON.stringify(bounds)}`)
     assert.ok(bounds.y >= 0, `${field} popup top overflow: ${JSON.stringify(bounds)}`)
     assert.ok(bounds.x + bounds.width <= page.viewportSize().width, `${field} popup right overflow: ${JSON.stringify(bounds)}`)
     assert.ok(bounds.y + bounds.height <= page.viewportSize().height, `${field} popup bottom overflow: ${JSON.stringify(bounds)}`)
     assert.notEqual(await popup.locator('.t3mp-compact-option[aria-selected="true"]').evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)')
-    await page.waitForTimeout(50)
-    const centers = await page.evaluate(({ field, buttonBounds }) => {
-      const popup = document.querySelector(`.t3mp-panel[data-menu="${field}"]`).getBoundingClientRect()
-      return {
-        button: { x: buttonBounds.x + buttonBounds.width / 2, y: buttonBounds.y + buttonBounds.height / 2 },
-        popup: { x: popup.left + popup.width / 2, y: popup.top + popup.height / 2, top: popup.top, height: popup.height, style: document.querySelector(`.t3mp-panel[data-menu="${field}"]`).getAttribute('style'), position: getComputedStyle(document.querySelector(`.t3mp-panel[data-menu="${field}"]`)).position, anchor: document.querySelector(`.t3mp-panel[data-menu="${field}"]`).dataset.anchorRect, size: document.querySelector(`.t3mp-panel[data-menu="${field}"]`).dataset.layoutSize, computed: document.querySelector(`.t3mp-panel[data-menu="${field}"]`).dataset.computedTop },
-      }
-    }, { field, buttonBounds })
-    const expectedX = Math.max(8 + bounds.width / 2, Math.min(centers.button.x, page.viewportSize().width - 8 - bounds.width / 2))
-     const expectedTop = centers.button.y - buttonBounds.height / 2 - bounds.height - 8 >= 8
-       ? centers.button.y - buttonBounds.height / 2 - bounds.height - 8
-       : centers.button.y + buttonBounds.height / 2 + 8
-     const expectedY = expectedTop + bounds.height / 2
-    assert.ok(Math.abs(expectedX - centers.popup.x) < 2, `${field} popup x placement mismatch: ${JSON.stringify(centers)}`)
-    assert.ok(Math.abs(expectedY - centers.popup.y) < 2, `${field} popup y placement mismatch: ${JSON.stringify(centers)}`)
+    if (evidence) console.log(details)
     await popup.locator('.t3mp-compact-option[aria-selected="true"]').click()
     await popup.waitFor({ state: 'hidden' })
   }
-  await assertCompactDockMenu('speed', ['Standard', 'Fast', 'Ultrafast'], 120)
+  await assertCompactDockMenu('speed', ['Standard', 'Fast', 'Ultrafast'])
   await openModel()
-  await assertCompactDockMenu('contextWindow', ['272K', '500K', '872K'], 120)
+  await assertCompactDockMenu('contextWindow', ['272K', '500K', '872K'])
   await openModel()
   await effort.slider.focus()
   assert.equal(await panel.locator('.t3mp-effort .t3mp-levels').evaluate(node => getComputedStyle(node).outlineStyle), 'none')
@@ -1329,6 +1337,9 @@ try {
     window.fixture.render('labeled')
   }, efforts.map((id, i) => ({ id, name: fullCatalog[i] })))
   await openModel()
+  await assertCompactDockMenu('speed', ['标准', '快速', '极速'])
+  await assertCompactDockMenu('contextWindow', ['272K', '500K', '872K'])
+  await openModel()
   await page.waitForFunction(() => document.querySelector('.t3mp-panel')?.offsetWidth >= 400)
   const inlineRows = panel.locator('.t3mp-control-row')
   const inlineEffortScale = await inlineRows.nth(0).locator('.t3mp-scale').boundingBox()
@@ -1535,7 +1546,19 @@ try {
       await card.locator('.t3mp-trigger').waitFor()
       assert.equal(await card.locator('.t3mp-effort-trigger').count(), 0)
     }
-    assert.equal(await page.locator('.t3mp-speed-trigger, .t3mp-window-trigger').count(), 4)
+    assert.equal(await page.locator('.t3mp-dock .t3mp-control-trigger').count(), 4)
+    await assertCompactDockMenu('speed', ['Standard', 'Fast', 'Ultrafast'], main)
+    await assertCompactDockMenu('contextWindow', ['272K', '500K', '872K'], main)
+    await page.setViewportSize({ width: 500, height: 154 })
+    await main.locator('.t3mp-speed-trigger').click()
+    const scroller = panel.locator('.t3mp-main')
+    await scroller.waitFor()
+    assert.ok(await scroller.evaluate(node => node.scrollHeight > node.clientHeight))
+    assert.equal(await scroller.locator('.t3mp-scale').evaluate(node => getComputedStyle(node).touchAction), 'pan-y')
+    await scroller.getByRole('option').last().scrollIntoViewIfNeeded()
+    assert.ok(await scroller.evaluate(node => node.scrollTop > 0))
+    await closePicker()
+    await page.setViewportSize({ width: 500, height: 600 })
 
   if (process.env.T3_TEST_MAGPIE_DIR) {
     const { apply } = await import(pathToFileURL(join(process.env.T3_TEST_MAGPIE_DIR, 'lib/index.js')))

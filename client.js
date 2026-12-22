@@ -2830,27 +2830,29 @@ window.__ModuleLoader__.load({
         const place = () => {
           const triggerNode = getTriggerNode()
           const compactMenu = menu !== 'models'
-          const liveRect = triggerNode?.getBoundingClientRect()
-          if (liveRect === undefined) return
-          const rect = liveRect
+          const rect = triggerNode?.getBoundingClientRect()
+          if (rect === undefined) return
+          const panel = panelRef.current
           const margin = compactMenu ? 8 : PANEL_MARGIN
           const width = compactMenu
-            ? Math.max(rect.width, 96)
-            : panelRef.current?.offsetWidth ?? PANEL_WIDTH
+            ? Math.min(rect.width, window.innerWidth)
+            : panel?.offsetWidth ?? PANEL_WIDTH
           const above = rect.top - margin - margin
           const below = window.innerHeight - rect.bottom - margin - margin
-          const height = compactMenu ? panelRef.current?.scrollHeight ?? 0 : panelRef.current?.offsetHeight ?? 360
-          const fitsAbove = above >= Math.min(height, 360) || above >= below
+          // Include the border when choosing a side. Anchor the near edge so a
+          // change in content height never changes the gap to the trigger.
+          const content = compactMenu && panel?.firstElementChild
+          const height = content
+            ? panel.offsetHeight + content.scrollHeight - content.clientHeight
+            : Math.min(panel?.offsetHeight ?? 360, 360)
+          const fitsAbove = above >= height || above >= below
           const maxHeight = Math.max(1, fitsAbove ? above : below)
-          const center = rect.left + rect.width / 2
           const left = compactMenu
-            ? Math.max(margin, Math.min(center - width / 2, window.innerWidth - margin - width))
+            ? Math.max(0, Math.min(rect.left, window.innerWidth - width))
             : Math.max(PANEL_MARGIN, Math.min(rect.right - width, window.innerWidth - width - PANEL_MARGIN))
-          const top = compactMenu
-            ? above >= height + margin ? rect.top - height - margin : rect.bottom + margin
-            : fitsAbove ? undefined : rect.bottom + margin
-          const bottom = compactMenu ? undefined : fitsAbove ? window.innerHeight - rect.top + margin : undefined
-          const next = compactMenu ? { left, top, maxHeight, width } : { left, top, bottom, maxHeight }
+          const top = fitsAbove ? undefined : rect.bottom + margin
+          const bottom = fitsAbove ? window.innerHeight - rect.top + margin : undefined
+          const next = { left, top, bottom, maxHeight, width: compactMenu ? width : undefined }
           setMenuPos(previous => previous?.left === next.left && previous.top === next.top
             && previous.bottom === next.bottom && previous.maxHeight === next.maxHeight && previous.width === next.width
             ? previous : next)
@@ -3207,19 +3209,11 @@ window.__ModuleLoader__.load({
               }, choice.label)))))
       })()
 
-      const panelStyle = menu !== 'models'
-        ? {
-            ...(menuPos ?? { visibility: 'hidden', left: 0, top: 0 }),
-            visibility: menuReady && (!draftControlsPending || modelPanelForceVisibleRef.current)
-              && (!modelMenuPending || modelPanelShownRef.current) ? 'visible' : 'hidden',
-            width: menuPos?.width,
-            minWidth: menuPos?.width,
-            maxWidth: menuPos?.width,
-            boxSizing: 'border-box',
-            transform: 'none',
-          }
-        : { ...(menuPos ?? { left: 0, top: 0 }), visibility: menuReady && (!draftControlsPending || modelPanelForceVisibleRef.current)
-          && (!modelMenuPending || modelPanelShownRef.current) ? 'visible' : 'hidden' }
+      const panelStyle = {
+        ...(menuPos ?? { left: 0, top: 0 }),
+        visibility: menuReady && (!draftControlsPending || modelPanelForceVisibleRef.current)
+          && (!modelMenuPending || modelPanelShownRef.current) ? 'visible' : 'hidden',
+      }
       const panel = open && h('div', {
         ref: panelRef,
         className: 't3mp-panel',
@@ -3272,7 +3266,11 @@ window.__ModuleLoader__.load({
             dockAnchorRef.current = event.currentTarget
             openMenu(field)
           },
-        }, label ?? t(`${field}.row`),
+        }, h('span', { className: 't3mp-control-value' }, label ?? t(`${field}.row`)),
+        // Reserve room for longer localized options even when the value is short.
+        choices.map(choice => h('span', {
+          key: choice.value, className: 't3mp-option-measure', 'aria-hidden': true, 'data-label': choice.label,
+        })),
         h(ChevronDownIcon, { className: expanded ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }))
         return dock?.[field] && !draftMode ? ReactDOM.createPortal(button, dock[field]) : button
       }
@@ -3340,15 +3338,20 @@ window.__ModuleLoader__.load({
 .t3mp-dock-window { order: 1; }
 .t3mp-dock:not(:empty)::before { content: '·'; color: var(--dsw-alias-label-tertiary); margin-left: -8px; margin-right: 3px; }
 .t3mp-control-trigger {
-  display: inline-flex; align-items: center; justify-content: center; gap: 3px; border: 0; min-width: 0;
-  padding: 1px 4px; border-radius: 7px; background: transparent; white-space: nowrap;
+  position: relative; display: inline-grid; place-items: center; flex: none; border: 0;
+  padding: 1px 0; border-radius: 7px; background: transparent; white-space: nowrap;
   font-family: inherit; font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
   line-height: 20px; font-weight: 400; font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-caption)); cursor: pointer;
 }
 .t3mp-control-trigger:disabled { cursor: default; }
 .t3mp-control-trigger:disabled .t3mp-chevron { visibility: hidden; }
-.t3mp-control-trigger .t3mp-chevron { width: 11px; height: 11px; }
+.t3mp-control-value { grid-area: 1 / 1; margin-inline: 11px; }
+.t3mp-option-measure {
+  grid-area: 1 / 1; visibility: hidden; height: 0; padding-inline: 5px; font-size: 12px; font-weight: 600;
+}
+.t3mp-option-measure::before { content: attr(data-label); }
+.t3mp-control-trigger .t3mp-chevron { position: absolute; inset-inline-end: 0; width: 11px; height: 11px; }
 .t3mp-effort-trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: 3px;
   width: 42px; min-width: 42px; height: 28px; padding-inline: 4px;
@@ -3364,10 +3367,9 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover);
 }
 .t3mp-control-trigger:focus-visible { outline: 2px solid var(--dsw-alias-link); outline-offset: -2px; }
-.t3mp-dock .t3mp-control-trigger { font-size: 11.5px; padding-inline: 1px; gap: 1px; }
+.t3mp-dock .t3mp-control-trigger { font-size: 11.5px; }
 @container (max-width: 480px) {
-  .t3mp-control-trigger:not(.t3mp-effort-trigger) { font-size: 11.5px; padding-inline: 1px; }
-  .t3mp-control-trigger { gap: 1px; }
+  .t3mp-control-trigger:not(.t3mp-effort-trigger) { font-size: 11.5px; }
   .t3mp-root:has(.t3mp-speed-trigger, .t3mp-window-trigger) .t3mp-control-trigger .t3mp-chevron { display: none; }
 }
 
@@ -3420,16 +3422,16 @@ window.__ModuleLoader__.load({
 .t3mp-panel:focus { outline: none; }
 .t3mp-panel button { font-family: inherit; }
 .t3mp-panel[data-menu="speed"], .t3mp-panel[data-menu="contextWindow"] {
-  width: max-content; min-width: 96px; max-width: min(180px, calc(100vw - 24px)); padding: 4px;
+  width: max-content; max-width: 100vw; height: max-content; overflow: visible; padding: 4px 2px;
   border: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-md);
   background: var(--dsw-specific-menu); backdrop-filter: var(--dsw-menu-backdrop-filter);
 }
 .t3mp-panel[data-menu="speed"] .t3mp-main,
-.t3mp-panel[data-menu="contextWindow"] .t3mp-main { overflow: visible; flex: none; }
-.t3mp-compact-menu { display: grid; gap: 2px; width: 100%; min-width: 0; }
+.t3mp-panel[data-menu="contextWindow"] .t3mp-main { overflow-y: auto; overflow-x: hidden; flex: none; width: 100%; }
+.t3mp-compact-menu { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; width: 100%; }
 .t3mp-compact-option {
   display: flex; align-items: center; justify-content: center; width: 100%; height: 30px;
-  box-sizing: border-box; padding: 0 10px; border: 0; border-radius: var(--dsw-radius-sm);
+  box-sizing: border-box; padding: 0; border: 0; border-radius: var(--dsw-radius-sm);
   color: var(--dsw-alias-label-secondary); background: transparent;
   font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer;
 }
@@ -3439,8 +3441,8 @@ window.__ModuleLoader__.load({
 }
 .t3mp-compact-option[aria-selected="true"] { font-weight: 600; }
 .t3mp-compact-option:disabled { cursor: default; opacity: 0.55; }
-.t3mp-compact-row { margin: 0; }
-.t3mp-compact-row .t3mp-scale { position: relative; width: 100%; }
+.t3mp-control-row.t3mp-compact-row { margin: 0; }
+.t3mp-compact-row .t3mp-scale { position: relative; width: 100%; touch-action: pan-y; }
 .t3mp-compact-row .t3mp-control-slider { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .t3mp-rail { display: flex; flex: none; align-items: center; gap: 2px; min-width: 0; max-width: 52%; padding-left: 6px; border-left: 1px solid var(--dsw-alias-border-l1); }
 .t3mp-rail-inner { display: flex; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
