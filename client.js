@@ -3280,7 +3280,7 @@ window.__ModuleLoader__.load({
           'aria-haspopup': 'dialog',
           'aria-expanded': open && modelsOpen,
           title: [displayTriggerLabel, ...controlLabels, triggerProviderName, locked ? t('status.controlsUnavailable') : toggleLabel()].filter(Boolean).join(' · '),
-          disabled: locked,
+          disabled: locked && !open,
           onClick: () => openMenu('models'),
         },
           displayTriggerSelection !== null
