@@ -1980,7 +1980,7 @@ window.__ModuleLoader__.load({
         backend.favorites.refresh()
       }, [backend])
       return h(ModelPicker, {
-        ...props, sessionId, locked, available, running, state, catalog: availability, pendingTarget, applySelection,
+         ...props, sessionId, locked, available, running, state, catalog: availability, pendingTarget, applySelection,
         showProviderIds: true, controlOperations, remoteControls, remoteDisplay: display, rememberLabel, projectedEffort,
         load, favorites: backend.favorites, guard, getBinding, waitForSelection,
       })
@@ -3251,7 +3251,7 @@ window.__ModuleLoader__.load({
       )
 
       const controlTrigger = (field, ref, label, className, extra = {}) => {
-        if (field !== 'effort' && draftMode) return null
+        if (field !== 'effort' && (draftMode || typeof sessionId !== 'string' || sessionId.length === 0)) return null
         const choices = options[field]
         const canOpen = choices.length > (field === 'effort' ? 0 : 1)
         if (field !== 'effort' && (label === undefined || !canOpen)) return null
