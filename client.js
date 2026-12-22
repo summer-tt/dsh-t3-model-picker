@@ -3207,12 +3207,15 @@ window.__ModuleLoader__.load({
               }, choice.label)))))
       })()
 
-      const panelStyle = compactControl
+      const panelStyle = menu !== 'models'
         ? {
             ...(menuPos ?? { visibility: 'hidden', left: 0, top: 0 }),
             visibility: menuReady && (!draftControlsPending || modelPanelForceVisibleRef.current)
               && (!modelMenuPending || modelPanelShownRef.current) ? 'visible' : 'hidden',
             width: menuPos?.width,
+            minWidth: menuPos?.width,
+            maxWidth: menuPos?.width,
+            boxSizing: 'border-box',
             transform: 'none',
           }
         : { ...(menuPos ?? { left: 0, top: 0 }), visibility: menuReady && (!draftControlsPending || modelPanelForceVisibleRef.current)
