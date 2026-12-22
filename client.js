@@ -2057,6 +2057,7 @@ window.__ModuleLoader__.load({
       const modelPanelShownRef = useRef(false)
       const searchRef = useRef(null)
       const railRef = useRef(null)
+      const lastTriggerSelectionRef = useRef(null)
       const rowRefs = useRef([])
       const toastSeq = useRef(0)
       const lastActionRef = useRef('load')
@@ -2313,9 +2314,15 @@ window.__ModuleLoader__.load({
         ? t(windowLabel || speedLabel ? 'trigger.controlsStale' : 'trigger.controlsError') : undefined
       const controlLabels = [controlsError].filter(Boolean)
       const triggerSelection = displaySelection ?? remoteDisplay ?? null
+      const displayTriggerSelection = triggerSelection
+        ?? (state.status === 'loading' ? lastTriggerSelectionRef.current : null)
+      useLayoutEffect(() => {
+        if (triggerSelection !== null && state.status !== 'loading') lastTriggerSelectionRef.current = triggerSelection
+        else if (triggerSelection === null && state.status !== 'loading') lastTriggerSelectionRef.current = null
+      }, [state.status, triggerSelection])
       const triggerRow = currentRow ?? (triggerSelection === null ? undefined
         : rowByKey.get(`${triggerSelection.provider}\u0000${triggerSelection.model}`))
-      const waiting = triggerSelection === null && state.status === 'loading'
+      const waiting = displayTriggerSelection === null && state.status === 'loading'
 
       const cachedLabel = revokedDisplay ? undefined : remoteDisplay?.label
       const sameEffort = current === null || cachedLabel?.projectedEffort === projectedEffort
@@ -2331,9 +2338,9 @@ window.__ModuleLoader__.load({
       const matchingLabel = busy ? undefined : cachedLabel
       const modelLabel = waiting
         ? t('trigger.loading')
-        : triggerSelection === null ? t('trigger.fallback')
-          : triggerSelection.model
-      const triggerProviderName = triggerRow?.providerName ?? (matchingLabel === undefined ? undefined : triggerSelection?.provider)
+        : displayTriggerSelection === null ? t('trigger.fallback')
+          : displayTriggerSelection.model
+      const triggerProviderName = triggerRow?.providerName ?? (matchingLabel === undefined ? undefined : displayTriggerSelection?.provider)
       const triggerEffort = busy ? undefined : remoteControls === undefined ? effortLabel : remoteEffort
       const hasEffortLadder = Array.isArray(displayReasoning?.efforts) && displayReasoning.efforts.length > 0
         && options.effort.length > 0
@@ -3212,8 +3219,8 @@ window.__ModuleLoader__.load({
           disabled: locked,
           onClick: () => openMenu('models'),
         },
-          triggerSelection !== null
-            ? h(ProviderLogo, { providerId: triggerSelection.provider, className: 't3mp-trigger-glyph' })
+          displayTriggerSelection !== null
+            ? h(ProviderLogo, { providerId: displayTriggerSelection.provider, className: 't3mp-trigger-glyph' })
             : h(ChevronDownIcon, { className: 't3mp-trigger-fallback' }),
           h('span', { className: 't3mp-trigger-label' }, triggerLabel),
           triggerUnavailable
