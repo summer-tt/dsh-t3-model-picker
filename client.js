@@ -2728,6 +2728,24 @@ window.__ModuleLoader__.load({
           ? triggerRef.current
           : dockAnchorRef.current ?? activeTrigger.current
             ?? document.querySelector(`[data-t3mp-composer-control="${menu}"]`)
+        let readyTimer = null
+        const commitReady = () => {
+          if (draftControlsPending || modelMenuPending) return
+          setMenuReady(true)
+          if (menu === 'models') modelPanelShownRef.current = true
+        }
+        const scheduleReady = () => {
+          if (draftControlsPending || modelMenuPending) return
+          if (menu !== 'models' || modelPanelShownRef.current) {
+            commitReady()
+            return
+          }
+          if (readyTimer !== null) window.clearTimeout(readyTimer)
+          readyTimer = window.setTimeout(() => {
+            readyTimer = null
+            commitReady()
+          }, 120)
+        }
         const place = () => {
           const triggerNode = getTriggerNode()
           const compactMenu = menu !== 'models'
@@ -2755,10 +2773,7 @@ window.__ModuleLoader__.load({
           setMenuPos(previous => previous?.left === next.left && previous.top === next.top
             && previous.bottom === next.bottom && previous.maxHeight === next.maxHeight && previous.width === next.width
             ? previous : next)
-          if (!draftControlsPending && !modelMenuPending) {
-            setMenuReady(true)
-            if (menu === 'models') modelPanelShownRef.current = true
-          }
+          scheduleReady()
         }
         place()
         const frame = window.requestAnimationFrame(() => {
@@ -2766,7 +2781,10 @@ window.__ModuleLoader__.load({
           window.requestAnimationFrame(place)
         })
         const settleTimer = window.setTimeout(place, 50)
-        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(place) : null
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+          place()
+          scheduleReady()
+        }) : null
         if (panelRef.current) observer?.observe(panelRef.current)
         const triggerNode = getTriggerNode()
         if (triggerNode) observer?.observe(triggerNode)
@@ -2775,6 +2793,7 @@ window.__ModuleLoader__.load({
         return () => {
           window.cancelAnimationFrame(frame)
           window.clearTimeout(settleTimer)
+          if (readyTimer !== null) window.clearTimeout(readyTimer)
           observer?.disconnect()
           window.removeEventListener('scroll', place, true)
           window.removeEventListener('resize', place)
