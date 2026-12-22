@@ -2054,6 +2054,7 @@ window.__ModuleLoader__.load({
       const dockAnchorRef = useRef(null)
       const activeTrigger = { models: triggerRef, speed: speedRef, contextWindow: windowRef }[menu]
       const panelRef = useRef(null)
+      const modelPanelShownRef = useRef(false)
       const searchRef = useRef(null)
       const railRef = useRef(null)
       const rowRefs = useRef([])
@@ -2717,11 +2718,12 @@ window.__ModuleLoader__.load({
       }, [available, locked, toggle])
 
       const hasTeam = showTeam && teamMode !== undefined && setTeamEnabled !== undefined
+      const modelMenuPending = menu === 'models' && (controlsBusy || loadingControls)
       // Align above the active button, including buttons portaled into the
       // dock. Let short results shrink and remeasure after async data arrives.
       useLayoutEffect(() => {
-        if (!open) { setMenuPos(null); setMenuReady(false); return }
-        setMenuReady(false)
+        if (!open) { setMenuPos(null); setMenuReady(false); modelPanelShownRef.current = false; return }
+        if (!modelPanelShownRef.current) setMenuReady(false)
         const getTriggerNode = () => menu === 'models'
           ? triggerRef.current
           : dockAnchorRef.current ?? activeTrigger.current
@@ -2753,7 +2755,10 @@ window.__ModuleLoader__.load({
           setMenuPos(previous => previous?.left === next.left && previous.top === next.top
             && previous.bottom === next.bottom && previous.maxHeight === next.maxHeight && previous.width === next.width
             ? previous : next)
-          if (!draftControlsPending) setMenuReady(true)
+          if (!draftControlsPending && !modelMenuPending) {
+            setMenuReady(true)
+            if (menu === 'models') modelPanelShownRef.current = true
+          }
         }
         place()
         const frame = window.requestAnimationFrame(() => {
@@ -2774,7 +2779,7 @@ window.__ModuleLoader__.load({
           window.removeEventListener('scroll', place, true)
           window.removeEventListener('resize', place)
         }
-      }, [activeTrigger, draftControlsPending, menu, open])
+      }, [activeTrigger, draftControlsPending, loadingControls, menu, modelMenuPending, open])
 
       if (!available) return null
 
@@ -3107,10 +3112,12 @@ window.__ModuleLoader__.load({
       const panelStyle = compactControl
         ? {
             ...(menuPos ?? { visibility: 'hidden', left: 0, top: 0 }),
-            visibility: menuReady && !draftControlsPending ? 'visible' : 'hidden',
+            visibility: menuReady && !draftControlsPending
+              && (!modelMenuPending || modelPanelShownRef.current) ? 'visible' : 'hidden',
             transform: 'translate(-50%, -50%)',
           }
-        : { ...(menuPos ?? { left: 0, top: 0 }), visibility: menuReady && !draftControlsPending ? 'visible' : 'hidden' }
+        : { ...(menuPos ?? { left: 0, top: 0 }), visibility: menuReady && !draftControlsPending
+          && (!modelMenuPending || modelPanelShownRef.current) ? 'visible' : 'hidden' }
       const panel = open && h('div', {
         ref: panelRef,
         className: 't3mp-panel',
