@@ -2835,7 +2835,7 @@ window.__ModuleLoader__.load({
           const rect = liveRect
           const margin = compactMenu ? 8 : PANEL_MARGIN
           const width = compactMenu
-            ? panelRef.current?.scrollWidth ?? panelRef.current?.offsetWidth ?? 0
+            ? Math.max(rect.width, 96)
             : panelRef.current?.offsetWidth ?? PANEL_WIDTH
           const above = rect.top - margin - margin
           const below = window.innerHeight - rect.bottom - margin - margin
@@ -2844,13 +2844,13 @@ window.__ModuleLoader__.load({
           const maxHeight = Math.max(1, fitsAbove ? above : below)
           const center = rect.left + rect.width / 2
           const left = compactMenu
-            ? Math.max(margin + width / 2, Math.min(center, window.innerWidth - margin - width / 2))
+            ? Math.max(margin, Math.min(center - width / 2, window.innerWidth - margin - width))
             : Math.max(PANEL_MARGIN, Math.min(rect.right - width, window.innerWidth - width - PANEL_MARGIN))
           const top = compactMenu
-            ? Math.max(margin + height / 2, Math.min(rect.top + rect.height / 2, window.innerHeight - margin - height / 2))
+            ? above >= height + margin ? rect.top - height - margin : rect.bottom + margin
             : fitsAbove ? undefined : rect.bottom + margin
           const bottom = compactMenu ? undefined : fitsAbove ? window.innerHeight - rect.top + margin : undefined
-          const next = compactMenu ? { left, top, maxHeight } : { left, top, bottom, maxHeight }
+          const next = compactMenu ? { left, top, maxHeight, width } : { left, top, bottom, maxHeight }
           setMenuPos(previous => previous?.left === next.left && previous.top === next.top
             && previous.bottom === next.bottom && previous.maxHeight === next.maxHeight && previous.width === next.width
             ? previous : next)
@@ -3212,7 +3212,8 @@ window.__ModuleLoader__.load({
             ...(menuPos ?? { visibility: 'hidden', left: 0, top: 0 }),
             visibility: menuReady && (!draftControlsPending || modelPanelForceVisibleRef.current)
               && (!modelMenuPending || modelPanelShownRef.current) ? 'visible' : 'hidden',
-            transform: 'translate(-50%, -50%)',
+            width: menuPos?.width,
+            transform: 'none',
           }
         : { ...(menuPos ?? { left: 0, top: 0 }), visibility: menuReady && (!draftControlsPending || modelPanelForceVisibleRef.current)
           && (!modelMenuPending || modelPanelShownRef.current) ? 'visible' : 'hidden' }

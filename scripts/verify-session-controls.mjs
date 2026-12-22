@@ -548,7 +548,10 @@ try {
       }
     }, { field, buttonBounds })
     const expectedX = Math.max(8 + bounds.width / 2, Math.min(centers.button.x, page.viewportSize().width - 8 - bounds.width / 2))
-    const expectedY = Math.max(8 + bounds.height / 2, Math.min(centers.button.y, page.viewportSize().height - 8 - bounds.height / 2))
+     const expectedTop = centers.button.y - buttonBounds.height / 2 - bounds.height - 8 >= 8
+       ? centers.button.y - buttonBounds.height / 2 - bounds.height - 8
+       : centers.button.y + buttonBounds.height / 2 + 8
+     const expectedY = expectedTop + bounds.height / 2
     assert.ok(Math.abs(expectedX - centers.popup.x) < 2, `${field} popup x placement mismatch: ${JSON.stringify(centers)}`)
     assert.ok(Math.abs(expectedY - centers.popup.y) < 2, `${field} popup y placement mismatch: ${JSON.stringify(centers)}`)
     await popup.locator('.t3mp-compact-option[aria-selected="true"]').click()
