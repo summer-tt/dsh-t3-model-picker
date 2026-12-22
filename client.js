@@ -2075,6 +2075,7 @@ window.__ModuleLoader__.load({
       const activeTrigger = { models: triggerRef, speed: speedRef, contextWindow: windowRef }[menu]
       const panelRef = useRef(null)
       const modelPanelShownRef = useRef(false)
+      const modelPanelForceVisibleRef = useRef(false)
       const searchRef = useRef(null)
       const railRef = useRef(null)
       const lastTriggerSelectionRef = useRef(null)
@@ -2539,6 +2540,7 @@ window.__ModuleLoader__.load({
           const panelHidden = panelRef.current !== null
             && getComputedStyle(panelRef.current).visibility === 'hidden'
           if (panelHidden && modelPanelShownRef.current) {
+            modelPanelForceVisibleRef.current = true
             setMenuReady(true)
             return
           }
@@ -2795,7 +2797,13 @@ window.__ModuleLoader__.load({
       // Align above the active button, including buttons portaled into the
       // dock. Let short results shrink and remeasure after async data arrives.
       useLayoutEffect(() => {
-        if (!open) { setMenuPos(null); setMenuReady(false); modelPanelShownRef.current = false; return }
+        if (!open) {
+          setMenuPos(null)
+          setMenuReady(false)
+          modelPanelShownRef.current = false
+          modelPanelForceVisibleRef.current = false
+          return
+        }
         if (!modelPanelShownRef.current) setMenuReady(false)
         const getTriggerNode = () => menu === 'models'
           ? triggerRef.current
@@ -3202,11 +3210,11 @@ window.__ModuleLoader__.load({
       const panelStyle = compactControl
         ? {
             ...(menuPos ?? { visibility: 'hidden', left: 0, top: 0 }),
-            visibility: menuReady && !draftControlsPending
+            visibility: menuReady && (!draftControlsPending || modelPanelForceVisibleRef.current)
               && (!modelMenuPending || modelPanelShownRef.current) ? 'visible' : 'hidden',
             transform: 'translate(-50%, -50%)',
           }
-        : { ...(menuPos ?? { left: 0, top: 0 }), visibility: menuReady && !draftControlsPending
+        : { ...(menuPos ?? { left: 0, top: 0 }), visibility: menuReady && (!draftControlsPending || modelPanelForceVisibleRef.current)
           && (!modelMenuPending || modelPanelShownRef.current) ? 'visible' : 'hidden' }
       const panel = open && h('div', {
         ref: panelRef,
