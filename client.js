@@ -2539,9 +2539,7 @@ window.__ModuleLoader__.load({
           const panelHidden = panelRef.current !== null
             && getComputedStyle(panelRef.current).visibility === 'hidden'
           if (panelHidden && modelPanelShownRef.current) {
-            openRef.current = false
-            setOpen(false)
-            window.setTimeout(() => { if (!openRef.current) show(target) }, 0)
+            setMenuReady(true)
             return
           }
           close(true)
