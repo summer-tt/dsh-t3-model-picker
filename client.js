@@ -3086,8 +3086,6 @@ window.__ModuleLoader__.load({
         controlsFeedback = h('div', { className: 't3mp-status', role: 'status' }, t('status.controlsLoading'))
       } else if (reasons.size > 0) {
         controlsFeedback = h('div', { className: 't3mp-warning', role: 'status' }, [...reasons].map(reason => t(reason)).join(' '))
-      } else if (draft && Object.keys(draft.changes).length > 0) {
-        controlsFeedback = h('div', { className: 't3mp-status', role: 'status' }, t('status.draftControls'))
       }
       const restorable = Object.entries(entry?.failed ?? {}).filter(([field, value]) => options[field === 'reasoningEffort' ? 'effort' : field]
         .some(choice => choice.value === value))

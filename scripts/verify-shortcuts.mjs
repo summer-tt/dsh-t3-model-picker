@@ -1134,7 +1134,7 @@ async function checkRunningEfforts() {
     await open({ ...running, sessionId: 'revoked' })
     await changeSlider(app, effort(), 0)
     check('a running effort-only batch accepts a draft', !disabled() && effort()?.getAttribute('aria-valuetext') === 'Low')
-    check('an unsaved draft explains how to save or cancel', /Close to save/.test(query('.t3mp-status')?.textContent))
+     check('an unsaved draft does not add a save or cancel hint row', !/Close to save/.test(query('.t3mp-status')?.textContent ?? ''))
     view({ ...batch, runningEdits: false })
     await app.emit('llm/models-updated')
     check('withdrawing runningEdits disables a previously open batch', disabled() && /idle/.test(query('.t3mp-warning[role="status"]')?.textContent))
