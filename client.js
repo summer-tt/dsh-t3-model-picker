@@ -2219,7 +2219,8 @@ window.__ModuleLoader__.load({
       const pendingWindowId = entry?.inactive ? undefined : confirmed?.pendingWindow?.id
       const draftControls = draftMode && current !== null && record(modelControls) ? modelControls : undefined
       const draftControlsPending = draftMode && current !== null
-        && typeof onSelectModelControl === 'function' && modelControls === undefined
+        && typeof onSelectModelControl === 'function'
+        && (!record(modelControls) || !Object.hasOwn(modelControls, 'speed') || !Object.hasOwn(modelControls, 'contextWindow'))
       const draftSpeed = validControl(draftControls?.speed, speed => SPEEDS.has(speed)) ? draftControls.speed : undefined
       const draftWindow = validControl(draftControls?.contextWindow, validTokens) ? draftControls.contextWindow : undefined
       const values = {

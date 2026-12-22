@@ -1427,12 +1427,13 @@ async function checkHostScopedPickers() {
       onSelectModelControl: (...args) => controlEdits.push(args),
     }
     await app.press({ key: 'Escape', code: 'Escape' }, query('.t3mp-search'))
-    await app.renderDraft({ ...draft, selection: { ...first, reasoningEffort: 'high' }, onSelectModelControl: () => {} })
+    await app.renderDraft({ ...draft, selection: { ...first, reasoningEffort: 'high' },
+      modelControls: { efforts: ['low', 'medium'] }, onSelectModelControl: () => {} })
     await app.act(async () => { openerRef.current() })
-    check('a draft picker waits for asynchronous controls before showing the model menu',
+    check('a draft picker waits for complete optional controls before showing the model menu',
       query('.t3mp-panel')?.style.visibility === 'hidden')
     await app.renderDraft(withControls)
-    check('the draft model menu becomes visible after controls arrive',
+    check('the draft model menu becomes visible with complete optional controls',
       query('.t3mp-panel')?.style.visibility === 'visible' && query('[data-t3mp-control="speed"]') !== null
         && query('[data-t3mp-control="contextWindow"]') !== null)
     await app.press({ key: 'Escape', code: 'Escape' }, query('.t3mp-search'))
