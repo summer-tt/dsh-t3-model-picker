@@ -2659,6 +2659,8 @@ window.__ModuleLoader__.load({
           return
         }
         if (busy) return
+        modelPanelShownRef.current = true
+        modelPanelForceVisibleRef.current = true
         const defaultEffort = row.model.reasoning?.defaultEffort
         const selection = isCurrent ? displaySelection : {
           provider: row.provider,
