@@ -2684,6 +2684,7 @@ window.__ModuleLoader__.load({
         // The active row or slider may disappear or become disabled during selection.
         searchRef.current?.focus({ preventScroll: true })
         lastActionRef.current = 'select'
+        modelPanelShownRef.current = true
         controlOperations.switchModel(binding, directory, selection, select, () => getBinding() === binding)
       }, [applyRemoteSelection, applySelection, binding, busy, close, controlOperations, directory, displaySelection, draftMode, getBinding, locked, saveDraft, select])
 
