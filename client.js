@@ -3334,7 +3334,7 @@ window.__ModuleLoader__.load({
             ? h(ProviderLogo, { providerId: displayTriggerSelection.provider, className: 't3mp-trigger-glyph' })
             : h(ChevronDownIcon, { className: 't3mp-trigger-fallback' }),
           h('span', { className: 't3mp-trigger-label' }, displayTriggerLabel),
-          speedIconSlot(shownSpeed, 'trigger'),
+          shownSpeed === 'fast' || shownSpeed === 'ultrafast' ? speedIconSlot(shownSpeed, 'trigger') : null,
           triggerUnavailable
             ? h('span', { className: 't3mp-badge' }, t('badge.unavailable'))
             : null,
