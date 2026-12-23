@@ -1509,6 +1509,33 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function SpeedIcon({ speed, className = 't3mp-speed-icon' }) {
+      if (speed !== 'fast' && speed !== 'ultrafast') return null
+      const bolt = 'm13 2-9 12h7l-1 8 10-12h-7l1-8Z'
+      const children = speed === 'ultrafast'
+        ? [
+          h('path', { key: 'left', d: bolt, transform: 'translate(-4 1) scale(.68)' }),
+          h('path', { key: 'right', d: bolt, transform: 'translate(6 -1) scale(.68)' }),
+        ]
+        : h('path', { d: bolt })
+      return icon(children, {
+        width: speed === 'ultrafast' ? 18 : 14,
+        height: 14,
+        strokeWidth: speed === 'ultrafast' ? 1.8 : 1.7,
+        fill: 'currentColor',
+        className,
+        'data-t3mp-speed-icon': speed,
+      })
+    }
+
+    function speedOptionContent(field, value, label, placement) {
+      if (field !== 'speed') return label
+      const iconNode = value === 'fast' || value === 'ultrafast'
+        ? h(SpeedIcon, { speed: value, className: `t3mp-speed-icon t3mp-speed-icon-${placement}` }) : null
+      const slot = h('span', { className: `t3mp-speed-icon-slot t3mp-speed-icon-slot-${placement}`, 'aria-hidden': true }, iconNode)
+      return placement === 'menu' ? h(React.Fragment, null, slot, label) : h(React.Fragment, null, label, slot)
+    }
+
     function DiscreteControl({ field, label, options, value, disabled, edit, t }) {
       const segmented = field !== 'effort'
       const slider = useRef(null)
@@ -1633,7 +1660,8 @@ window.__ModuleLoader__.load({
               choose(level)
             },
           }, !segmented && h('span', { className: 't3mp-tick' }),
-            h('span', { className: 't3mp-level-text', 'data-label': segmented ? undefined : level.label }, level.label)))),
+            h('span', { className: 't3mp-level-text', 'data-label': segmented ? undefined : level.label },
+              speedOptionContent(field, level.value, level.label, 'menu'))))),
         ),
       )
     }
@@ -3206,7 +3234,7 @@ window.__ModuleLoader__.load({
                   edit(field, choice.value)
                   close(true)
                 },
-              }, choice.label)))))
+              }, speedOptionContent(field, choice.value, choice.label, 'menu'))))))
       })()
 
       const panelStyle = {
@@ -3266,7 +3294,8 @@ window.__ModuleLoader__.load({
             dockAnchorRef.current = event.currentTarget
             openMenu(field)
           },
-        }, h('span', { className: 't3mp-control-value' }, label ?? t(`${field}.row`)),
+        }, h('span', { className: 't3mp-control-value' },
+          label === undefined ? t(`${field}.row`) : speedOptionContent(field, shownSpeed, label, 'trigger')),
         // Reserve the widest option so the trigger box and popup can share a
         // width without clipping any localized choice.
         choices.map(choice => h('span', {
@@ -3348,11 +3377,16 @@ window.__ModuleLoader__.load({
 .t3mp-control-trigger:disabled { cursor: default; }
 .t3mp-control-trigger:disabled .t3mp-chevron { visibility: hidden; }
 .t3mp-control-value { grid-area: 1 / 1; margin-inline: 11px; }
+.t3mp-speed-icon { display: inline-block; flex: 0 0 auto; vertical-align: -2px; }
+.t3mp-speed-icon-slot { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 18px; width: 18px; height: 14px; }
+.t3mp-speed-icon-trigger { margin-left: 3px; }
+.t3mp-speed-icon-menu { margin-right: 4px; vertical-align: -3px; }
 .t3mp-option-measure {
   grid-area: 1 / 1; visibility: hidden; height: 0; padding-inline: 5px;
   font: inherit; font-weight: 400; font-variant-numeric: tabular-nums;
 }
 .t3mp-option-measure::before { content: attr(data-label); }
+.t3mp-speed-trigger .t3mp-option-measure::after { content: ''; display: inline-block; width: 18px; }
 .t3mp-control-trigger .t3mp-chevron { position: absolute; inset-inline-end: 0; width: 11px; height: 11px; }
 .t3mp-effort-trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: 3px;
