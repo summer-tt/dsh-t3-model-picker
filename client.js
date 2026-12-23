@@ -2836,13 +2836,22 @@ window.__ModuleLoader__.load({
 
       const hasTeam = showTeam && teamMode !== undefined && setTeamEnabled !== undefined
       const modelMenuPending = menu === 'models' && (controlsBusy || loadingControls)
-      useLayoutEffect(() => {
+      useEffect(() => {
         if (!open || menu !== 'models') return undefined
-        const frame = window.requestAnimationFrame(() => {
-          searchRef.current?.focus({ preventScroll: true })
-        })
+        let frame = 0
+        let attempts = 0
+        const focusSearch = () => {
+          if (!openRef.current || menu !== 'models') return
+          const input = searchRef.current
+          if (input !== null) {
+            input.focus({ preventScroll: true })
+            return
+          }
+          if (attempts++ < 8) frame = window.requestAnimationFrame(focusSearch)
+        }
+        frame = window.requestAnimationFrame(focusSearch)
         return () => window.cancelAnimationFrame(frame)
-      }, [open, menu])
+      }, [menuReady, modelMenuPending, open, menu])
       // Align above the active button, including buttons portaled into the
       // dock. Let short results shrink and remeasure after async data arrives.
       useLayoutEffect(() => {
