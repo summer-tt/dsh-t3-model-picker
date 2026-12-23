@@ -2075,7 +2075,7 @@ window.__ModuleLoader__.load({
       controlOperations, guard, getBinding = NO_BINDING, remoteControls, remoteDisplay, rememberLabel, projectedEffort, waitForSelection,
       pendingTarget: selectionTarget, applySelection,
       modelControls, modelControlSelection, onSelectModelControl,
-      sessionId, composerId, registerPickerOpener, openerRef, draftMode = false, showProviderIds = false, t,
+      sessionId, composerId, getSessionScope, registerPickerOpener, openerRef, draftMode = false, showProviderIds = false, t,
     }) {
       const storedFavorites = useSnapshot(favorites)
       const favoriteState = controlledFavorites ?? storedFavorites
@@ -2099,6 +2099,7 @@ window.__ModuleLoader__.load({
       const [favoriteOrder, setFavoriteOrder] = useState(null)
       const [query, setQuery] = useState('')
       const [highlight, setHighlight] = useState(0)
+      const [effortPreview, setEffortPreview] = useState(null)
       const [menuPos, setMenuPos] = useState(null)
       const [menuReady, setMenuReady] = useState(false)
       const [toast, setToast] = useState(null)
@@ -2489,8 +2490,15 @@ window.__ModuleLoader__.load({
         controlOperations.commit(entry, draft.changes, draft.base, draft.predecessor, select, isCurrent)
       }, [binding, controlOperations, directory, entry, getBinding, legacyIdle, remoteControls, runningNativeDraft, select, writableDraft])
 
+      const shortcutOrigin = useRef(null)
       const close = useCallback((restoreFocus, cancel = false) => {
         if (!openRef.current) return
+        const origin = shortcutOrigin.current
+        shortcutOrigin.current = null
+        setEffortPreview(null)
+        const focused = document.activeElement
+        const ownsFocus = panelRef.current?.contains(focused) || rootRef.current?.contains(focused)
+          || speedRef.current?.contains(focused) || windowRef.current?.contains(focused)
         openRef.current = false
         if (cancel) draftRef.current = null
         else saveDraft()
@@ -2502,8 +2510,23 @@ window.__ModuleLoader__.load({
         setCopyStatus(null)
         setQuery('')
         setHighlight(0)
-        if (restoreFocus === true) queueMicrotask(() => { (activeTrigger.current ?? triggerRef.current)?.focus() })
-      }, [saveDraft, activeTrigger])
+        if (restoreFocus !== true || (cancel && !ownsFocus)) return
+        const trigger = activeTrigger.current ?? triggerRef.current
+        queueMicrotask(() => {
+          if (openRef.current || !rootRef.current) return
+          if (document.activeElement !== focused && document.activeElement !== document.body) return
+          if (!cancel || !origin) {
+            trigger?.focus({ preventScroll: true })
+            return
+          }
+          const { editor, session } = origin
+          if (origin.scope !== scope || getSessionScope?.() !== session || !isRendered(editor)
+            || !editor.isContentEditable || editor.closest('[inert], [aria-disabled="true"]')
+            || !rootRef.current.closest('[data-composer-card]')?.contains(editor)) return
+          // The public input facade restores Lexical's stored selection as well as focus.
+          session.get('conversation')?.input.for(session).focus()
+        })
+      }, [saveDraft, activeTrigger, getSessionScope, scope])
 
       useLayoutEffect(() => {
         closeRef.current = close
@@ -2567,11 +2590,14 @@ window.__ModuleLoader__.load({
         return registerPickerOpener?.({ sessionId, composerId }, () => showRef.current())
       }, [available, composerId, registerPickerOpener, sessionId])
 
-      /** What the trigger click and the toggle chord both do. */
+      /** Only a shortcut from this composer's editor should return to that editor. */
       const toggle = useCallback(() => {
-        if (openRef.current) close(true)
-        else show()
-      }, [close, show])
+        if (openRef.current) return close(true)
+        const editor = document.activeElement?.closest('[data-composer-input]')
+        const session = editor && rootRef.current?.closest('[data-composer-card]')?.contains(editor)
+          ? getSessionScope?.() : undefined
+        if (show() && session) shortcutOrigin.current = { editor, session, scope }
+      }, [close, show, getSessionScope, scope])
 
       const openMenu = (target) => {
         if (openRef.current && target === menu) {
@@ -2691,18 +2717,18 @@ window.__ModuleLoader__.load({
         applySelection(selection, controlOperations.wait(binding, address, true), () => remoteControls.isAddressCurrent(address))
       }, [address, applySelection, binding, controlOperations, remoteControls, saveDraft])
 
-      const chooseModel = useCallback((row) => {
+      const chooseModel = useCallback((row, requestedEffort) => {
         if (locked) return
         const isCurrent = displaySelection?.provider === row.provider && displaySelection.model === row.model.id
-        if (isCurrent && !draftMode) {
+        if (isCurrent && !draftMode && requestedEffort === undefined) {
           close(true)
           return
         }
         if (busy) return
         modelPanelShownRef.current = true
         modelPanelForceVisibleRef.current = true
-        const defaultEffort = row.model.reasoning?.defaultEffort
-        const selection = isCurrent ? displaySelection : {
+        const defaultEffort = requestedEffort ?? row.model.reasoning?.defaultEffort
+        const selection = isCurrent && requestedEffort === undefined ? displaySelection : {
           provider: row.provider,
           model: row.model.id,
           ...defaultEffort === undefined ? {} : { reasoningEffort: defaultEffort },
@@ -2939,6 +2965,8 @@ window.__ModuleLoader__.load({
         }
       }, [activeTrigger, draftControlsPending, loadingControls, menu, modelMenuPending, open])
 
+      const highlighted = visibleRows[highlight]
+      useLayoutEffect(() => { setEffortPreview(null) }, [scope, menu, query, highlighted?.key, currentKey, editedValues.reasoningEffort])
       if (!available) return null
 
       const moveHighlight = (delta) => {
@@ -2948,10 +2976,45 @@ window.__ModuleLoader__.load({
         setHighlight((previous) => (previous + delta + count) % count)
       }
 
+      // A highlighted search result may have a completely different effort ladder.
+      // Keep Tab changes out of the current model's settings until confirmation.
+      const preview = effortPreview?.key === highlighted?.key ? effortPreview : null
       const onPanelKeyDown = (event) => {
         if (menu !== 'models' || event.nativeEvent.isComposing) return
+        const active = document.activeElement
+        if (event.key === 'Tab' || (event.key === 'Enter' && preview)) {
+          const index = active === searchRef.current ? highlight : rowRefs.current.indexOf(active)
+          const target = visibleRows[index]
+          if (event.key === 'Enter' && target !== highlighted) return
+          if (!target || target.unavailable || locked || !available || controlsBusy || teamPending
+            || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.keyCode === 229) return
+          const currentTarget = target.key === currentRow?.key
+          if (currentTarget && (target.key !== currentKey || disabledReason('effort'))) return
+          const ladder = target.model.reasoning?.efforts?.filter(level => validEffort(level.id)) ?? []
+          const allowed = level => !currentTarget || efforts === undefined || efforts.includes(level.id)
+          const staged = preview?.key === target.key ? preview.value : undefined
+          if (event.key === 'Enter') {
+            if (!ladder.some(level => level.id === staged && allowed(level))) return
+            event.preventDefault()
+            setEffortPreview(null)
+            if (currentTarget && !draftMode && !nativeRemoteEffort && !child) {
+              edit('reasoningEffort', staged)
+              close(true)
+            } else chooseModel(target, staged)
+            return
+          }
+          const initial = currentTarget ? editedValues.reasoningEffort ?? effectiveEffort : target.model.reasoning?.defaultEffort
+          const from = ladder.findIndex(level => level.id === (staged ?? initial))
+          if (from < 0 || ladder.filter(allowed).length < 2) return
+          const next = (event.shiftKey ? ladder.slice(0, from).reverse() : ladder.slice(from + 1)).find(allowed)
+          if (!next) return // At either end, keep native focus navigation.
+          event.preventDefault()
+          setKeyboard(true)
+          setHighlight(index)
+          setEffortPreview({ key: target.key, value: next.id, label: next.name ?? next.id })
+          return
+        }
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          const active = document.activeElement
           if (active !== searchRef.current && !rowRefs.current.includes(active)) return
           event.preventDefault()
           // Keep Enter and Alt+C on the same row when navigation started on a button.
@@ -3005,8 +3068,6 @@ window.__ModuleLoader__.load({
         }
       }
 
-      rowRefs.current = []
-
       const renderModelRow = (row, index) => {
         const isFavorite = row.favorite
         const favoritePending = favoriteState.pending.has(favoriteKey(favoriteAddress(row.provider, row.model.id)))
@@ -3029,7 +3090,11 @@ window.__ModuleLoader__.load({
           key: row.key,
           className: ['t3mp-row', isSelected && 't3mp-row-selected',
             keyboard && highlight === index && 't3mp-row-active', disabled && 't3mp-row-disabled'].filter(Boolean).join(' '),
-          onMouseMove: () => { setKeyboard(false); setHighlight(index) },
+          onMouseMove: () => {
+            if (rowRefs.current.includes(document.activeElement)) return
+            setKeyboard(false)
+            setHighlight(index)
+          },
           onMouseDown: event => event.preventDefault(),
         },
           h('button', {
@@ -3057,6 +3122,7 @@ window.__ModuleLoader__.load({
               h('span', { className: 't3mp-row-id', title: modelId }, modelId),
               h('span', { className: 't3mp-row-name', title: row.model.name }, row.model.name),
             ),
+            preview?.key === row.key && h('span', { className: 't3mp-badge t3mp-effort-preview', 'aria-live': 'polite' }, preview.label),
             row.unavailable ? h('span', { className: 't3mp-badge' }, t('badge.unavailable')) : null,
             label !== undefined && h('kbd', { className: 't3mp-kbd', title: t('shortcut.aria', { label }) }, label),
           ),
@@ -3450,8 +3516,8 @@ window.__ModuleLoader__.load({
 
 .t3mp-trigger {
   display: flex; align-items: center; gap: 4px; min-width: 0;
-  width: 320px; max-width: 45cqw; height: 32px; padding: 0 4px 0 6px;
-  border: none; border-radius: 18px / 10px; outline: none;
+  width: fit-content; max-width: 45cqw; height: 32px; padding: 0 10px;
+  border: none; border-radius: 18px / 24px; corner-shape: round; outline: none;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font-size: 13px; line-height: 20px; font-weight: 400; cursor: pointer;
@@ -4121,6 +4187,7 @@ window.__ModuleLoader__.load({
         priority: -1,
         locale: NS,
         inject: (sessionId) => {
+          const getSessionScope = () => ctx.sessions.scope?.(sessionId)
           const remote = REMOTE_PROVIDER.exec(sessionId)
           const address = ctx.sessions.subagentAddress(sessionId)
           const child = address !== undefined
@@ -4129,7 +4196,7 @@ window.__ModuleLoader__.load({
             return {
               // Zen resolves both virtual IDs on the same Host. Only its ordinary
               // Session route accepts a bare provider and selectSessionModel.
-              child,
+              child, getSessionScope,
               selectChild: child && available && remote !== null ? async (selection, signal) => {
                 signal.throwIfAborted()
                 if (ctx.sessions.subagentAddress(sessionId)?.mode !== 'continuable') throw new Error('Subagent is unavailable')
@@ -4153,7 +4220,7 @@ window.__ModuleLoader__.load({
           // The fork uses selectSessionModel on roots and selectModelByUser on children.
           const directory = ctx.modelDirectories.directoryFor(sessionId)
           return {
-            available, child,
+            available, child, getSessionScope,
             directory: directory.store,
             load: () => {
               if (available) directory.load().catch(() => { /* surfaced on the store */ })

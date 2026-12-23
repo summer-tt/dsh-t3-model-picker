@@ -306,7 +306,7 @@ async function createPickerPage(hasTouch) {
         $on: (name, handler) => handlers.set(name, handler),
         models: { catalog: async () => ({ ok: true, value: { routableProviders: hasTouch ? [provider] : desktopGroups.map(group => group.id) } }) },
       },
-      sessions: { subagentAddress: () => undefined, binding },
+      sessions: { subagentAddress: () => undefined, binding, scope: id => window.editorScopes?.get(id) },
       modelDirectories: { directoryFor: sessionId => {
         if (!directories.has(sessionId)) directories.set(sessionId, makeDirectory(sessionId))
         return directories.get(sessionId)
@@ -349,10 +349,12 @@ async function createPickerPage(hasTouch) {
         if (!composers) return root.render(h(composerScope, null,
           h(seat.component, props), docks.map(({ component, options }) => h(component, { key: options.id }))))
         // Match the Host's wrapper. Each occurrence owns a separate composer card.
-        root.render(composers.map(({ composerId, locked }) =>
+        root.render(composers.map(({ composerId, locked, id = sessionId }) =>
           h(composerScope, { key: composerId },
             h('section', { 'data-composer': composerId },
-              h('div', { 'data-composer-card': '' }, h(seat.component, { ...props, composerId, locked })),
+              h('div', { 'data-composer-card': '' }, h(seat.component, {
+                ...props, ...seat.options.inject(id), sessionId: id, composerId, locked,
+              })),
               docks.map(({ component, options }) => h(component, { key: options.id })),
             ),
           ),
@@ -419,6 +421,29 @@ try {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async id => { window.copied = id } } })
   }, sessionA)
   await desktop.locator('.t3mp-trigger').waitFor()
+  // DSH applies a superellipse to every element, including plugin buttons.
+  const corners = await desktop.addStyleTag({ content: '* { corner-shape: superellipse(1.5) }' })
+  const shape = await desktop.locator('.t3mp-trigger').evaluate(button =>
+    CSS.supports('corner-shape: superellipse(1.5)') ? getComputedStyle(button).cornerShape : null)
+  if (shape !== null) assert.equal(shape, 'round')
+  await corners.evaluate(style => style.remove())
+  const sizes = await desktop.locator('.t3mp-trigger').evaluate(button => {
+    const sample = button.cloneNode(true)
+    sample.style.position = 'fixed'
+    button.after(sample)
+    const measure = text => {
+      sample.querySelector('.t3mp-trigger-label').textContent = text
+      const box = sample.getBoundingClientRect()
+      return { width: box.width, height: box.height,
+        left: sample.firstElementChild.getBoundingClientRect().left - box.left,
+        right: box.right - sample.lastElementChild.getBoundingClientRect().right }
+    }
+    const results = [measure('gpt low'), measure('codex/gpt-6.3-astra medium')]
+    sample.remove()
+    return results
+  })
+  assert.ok(sizes[0].width < sizes[1].width)
+  assert.ok(sizes.every(s => s.height === 32 && s.left === 10 && s.right === 10), JSON.stringify(sizes))
   await desktop.locator('.t3mp-trigger').click()
   const selectedRow = desktop.locator('.t3mp-row:has([data-t3mp-row][aria-pressed="true"])')
   const copy = selectedRow.locator('.t3mp-copy')
@@ -463,6 +488,89 @@ try {
   await desktop.keyboard.press('Enter')
   await desktop.waitForFunction(() => window.fixture.selectCalls.length === 1)
   assert.equal(await desktop.evaluate(() => window.fixture.selectCalls[0].model), 'deepseek-flash')
+  await desktop.evaluate(() => {
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true })
+    window.editorScopes = new Map()
+    window.fixture.render('primary', false, true, undefined, 'open', [
+      { composerId: 'main', id: 'primary' }, { composerId: 'side', id: 'secondary' },
+    ])
+  })
+  const settle = () => desktop.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  const openShortcut = async () => {
+    await desktop.keyboard.press('Meta+Shift+KeyM')
+    await desktop.locator('.t3mp-search-input:focus').waitFor({ timeout: 3000 })
+  }
+  const escape = async () => {
+    await desktop.keyboard.press('Escape')
+    await desktop.locator('.t3mp-panel').waitFor({ state: 'detached' })
+    await settle()
+  }
+  for (const [seat, id] of [['main', 'primary'], ['side', 'secondary']]) {
+    const card = desktop.locator(`[data-composer="${seat}"] [data-composer-card]`)
+    await card.waitFor()
+    await card.evaluate((card, id) => {
+      const editor = document.createElement('div')
+      editor.contentEditable = 'true'
+      editor.dataset.composerInput = 'true'
+      editor.textContent = 'abcdef'
+      card.prepend(editor)
+      let range
+      editor.onblur = () => { range = getSelection().getRangeAt(0).cloneRange() }
+      const input = { focus() {
+        editor.focus()
+        getSelection().removeAllRanges()
+        getSelection().addRange(range)
+        editor.dataset.restored = 'yes'
+      } }
+      const scope = { get: name => name === 'conversation' && { input: { for: s => s === scope && input } } }
+      window.editorScopes.set(id, scope)
+    }, id)
+    const editor = card.locator('[data-composer-input]')
+    for (const query of ['', 'seek']) {
+      await editor.evaluate((node, query) => {
+        node.dataset.restored = ''
+        node.focus()
+        getSelection().setBaseAndExtent(node.firstChild, 2, node.firstChild, query ? 4 : 2)
+      }, query)
+      const draft = await editor.textContent()
+      await openShortcut()
+      assert.equal(await card.locator('.t3mp-trigger').getAttribute('aria-expanded'), 'true')
+      if (query) await desktop.keyboard.type(query)
+      await escape()
+      assert.ok(await editor.evaluate(node => document.activeElement === node && node.dataset.restored === 'yes'), seat)
+      assert.equal(await editor.textContent(), draft)
+      await desktop.keyboard.type('X')
+      assert.equal(await editor.textContent(), draft.slice(0, 2) + 'X' + draft.slice(query ? 4 : 2))
+    }
+    const button = card.locator('.t3mp-trigger')
+    await button.click()
+    await desktop.locator('.t3mp-search-input:focus').waitFor()
+    await escape()
+    assert.ok(await button.evaluate(node => document.activeElement === node))
+  }
+  const primary = desktop.locator('[data-composer="main"] [data-composer-input]')
+  const secondary = desktop.locator('[data-composer="side"] [data-composer-input]')
+  await primary.focus()
+  await openShortcut()
+  await desktop.keyboard.type('magpie sol')
+  await desktop.keyboard.press('Tab')
+  assert.equal(await desktop.locator('.t3mp-effort-preview').textContent({ timeout: 2000 }), 'high')
+  await escape()
+  assert.ok(await primary.evaluate(node => document.activeElement === node))
+  assert.equal(preferences.has(key('primary')), false)
+  for (const action of ['click', 'focus', 'replace']) {
+    await primary.focus()
+    await openShortcut()
+    if (action === 'click') await secondary.click()
+    else {
+      if (action === 'focus') await secondary.focus()
+      else await desktop.evaluate(() => window.editorScopes.delete('primary'))
+      await escape()
+    }
+    await settle()
+    assert.ok(await primary.evaluate(node => document.activeElement !== node))
+    if (action !== 'replace') assert.ok(await secondary.evaluate(node => document.activeElement === node))
+  }
   await desktop.context().close()
 
   const page = await createPickerPage(true)
@@ -505,6 +613,48 @@ try {
   }), draftCatalog)
   await page.waitForFunction(() => document.querySelector('.t3mp-panel')
     && getComputedStyle(document.querySelector('.t3mp-panel')).visibility === 'visible')
+  // A different model must use its own ladder, not the current model's controls.
+  await page.evaluate(catalog => {
+    catalog.groups[0].models.push({ id: 'unique', name: 'Unique', reasoning: {
+      defaultEffort: 'high', efforts: ['medium', 'high', 'xhigh'].map(id => ({ id, name: id })),
+    } }, { id: 'simple', name: 'Simple' })
+    window.fixture.renderDraft({ catalog, modelControls: { efforts: ['low', 'medium', 'high'] } })
+  }, draftCatalog)
+  const queryBox = draftPanel.locator('.t3mp-search-input')
+  const previewBadge = draftPanel.locator('.t3mp-effort-preview')
+  await queryBox.fill('unique')
+  await page.keyboard.press('Tab')
+  assert.equal(await previewBadge.textContent({ timeout: 2000 }), 'xhigh')
+  assert.equal(await queryBox.inputValue(), 'unique')
+  assert.ok(await queryBox.evaluate(node => node === document.activeElement))
+  assert.equal(await draftPanel.locator('.t3mp-row-active .t3mp-row-id').count(), 1)
+  assert.equal(await page.evaluate(() => window.draftSelection), undefined)
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await previewBadge.textContent(), 'high')
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await previewBadge.textContent(), 'medium')
+  const passesTab = (node, init) => node.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true, ...init }))
+  assert.ok(await queryBox.evaluate(passesTab, { shiftKey: true }))
+  assert.ok(await queryBox.evaluate(passesTab, { isComposing: true }))
+  assert.ok(await queryBox.evaluate(passesTab, { ctrlKey: true }))
+  await page.keyboard.press('ArrowLeft')
+  assert.equal(await queryBox.evaluate(node => node.selectionStart), 5)
+  await page.keyboard.press('ArrowRight')
+  assert.equal(await queryBox.evaluate(node => node.selectionStart), 6)
+  assert.equal(await previewBadge.textContent(), 'medium')
+  await queryBox.fill('simple')
+  assert.equal(await previewBadge.count(), 0)
+  assert.ok(await queryBox.evaluate(passesTab))
+  await queryBox.fill('no-such-model')
+  assert.ok(await queryBox.evaluate(passesTab))
+  await queryBox.fill('unique')
+  const unique = draftPanel.locator('[data-t3mp-row]').first()
+  await unique.focus()
+  await page.keyboard.press('Tab')
+  assert.ok(await unique.evaluate(node => document.activeElement === node))
+  assert.ok(await unique.evaluate(passesTab))
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await page.evaluate(() => window.draftSelection), { provider, model: 'unique', reasoningEffort: 'xhigh' })
   await page.keyboard.press('Escape')
   await page.evaluate(sessionId => window.fixture.render(sessionId), sessionA)
   await page.locator('.t3mp-trigger').waitFor()
@@ -1216,7 +1366,7 @@ try {
     assert.ok(await panel.isVisible())
     await page.keyboard.press('Escape')
     await panel.waitFor({ state: 'hidden' })
-     assert.ok(await trigger.evaluate(button => document.activeElement === button))
+    assert.ok(await page.locator('#outside').evaluate(node => document.activeElement === node))
     assert.equal(preferences.get(targetAddress).speed, 'ultrafast')
 
     await pick(model)
@@ -1628,6 +1778,31 @@ try {
     assert.ok(await scroller.evaluate(node => node.scrollTop > 0))
     await closePicker()
     await page.setViewportSize({ width: 500, height: 600 })
+
+  // Confirm directly from search. Only the current model writes the settings endpoint.
+  const tabSession = 'effort-shortcut'
+  await page.evaluate(id => window.fixture.render(id, false, true), tabSession)
+  await side.waitFor({ state: 'detached' })
+  await openModel()
+  await queryBox.fill(model)
+  await page.keyboard.press('Tab')
+  assert.equal(await previewBadge.textContent({ timeout: 2000 }), 'high')
+  const write = page.waitForResponse(response => response.request().method() === 'POST', { timeout: 3000 })
+  await page.keyboard.press('Enter')
+  assert.ok((await write).ok())
+  assert.equal(preferences.get(key(tabSession)).reasoningEffort, 'high')
+  assert.deepEqual(posts().at(-1).changes, { reasoningEffort: 'high' })
+  const countBeforeSwitch = posts().length
+  await openModel()
+  await queryBox.fill(otherModel)
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await previewBadge.textContent({ timeout: 2000 }), 'low')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(id => window.fixture.selectCalls.at(-1)?.sessionId === id, tabSession, { timeout: 3000 })
+  assert.deepEqual(await page.evaluate(() => window.fixture.selectCalls.at(-1)),
+    { sessionId: tabSession, provider, model: otherModel, reasoningEffort: 'low' })
+  assert.equal(posts().length, countBeforeSwitch)
+  await closePicker()
 
   if (process.env.T3_TEST_MAGPIE_DIR) {
     const { apply } = await import(pathToFileURL(join(process.env.T3_TEST_MAGPIE_DIR, 'lib/index.js')))
