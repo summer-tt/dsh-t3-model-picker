@@ -2618,7 +2618,9 @@ window.__ModuleLoader__.load({
         const card = panelRef.current
         if (!card) return
         const ok = await copyModelId(qualifiedModelId(row.provider, row.model.id), card)
-        if (card === panelRef.current) setCopyStatus({ text: t(ok ? 'model.copied' : 'model.copyFailed') })
+        if (card === panelRef.current) {
+          setCopyStatus({ key: row.key, ok, text: t(ok ? 'model.copied' : 'model.copyFailed') })
+        }
       }, [t])
       useEffect(() => {
         if (!copyStatus) return
@@ -3005,6 +3007,7 @@ window.__ModuleLoader__.load({
         const isRecent = recent.includes(row.key)
         const modelId = qualifiedModelId(row.provider, row.model.id)
         const copyLabel = t('model.copy', { id: modelId })
+        const copyFeedback = copyStatus?.key === row.key ? copyStatus : null
         const title = `${modelId} · ${row.model.name}`
         return h('div', {
           key: row.key,
@@ -3042,9 +3045,14 @@ window.__ModuleLoader__.load({
             label !== undefined && h('kbd', { className: 't3mp-kbd', title: t('shortcut.aria', { label }) }, label),
           ),
           h('button', {
-            type: 'button', className: 't3mp-copy', tabIndex: -1, title: copyLabel, 'aria-label': copyLabel,
+            type: 'button', className: `t3mp-copy${copyFeedback ? ` t3mp-copy-${copyFeedback.ok ? 'done' : 'failed'}` : ''}`,
+            tabIndex: -1, title: copyFeedback?.text ?? copyLabel, 'aria-label': copyFeedback?.text ?? copyLabel,
             onClick: event => { event.stopPropagation(); void copy(row) },
-          }, h(CopyIcon)),
+          }, copyFeedback?.ok === true
+            ? h('span', { className: 't3mp-copy-done', 'aria-hidden': true }, '✓')
+            : copyFeedback?.ok === false
+              ? h('span', { className: 't3mp-copy-failed', 'aria-hidden': true }, '!')
+              : h(CopyIcon)),
           h('span', { className: 't3mp-capacity' }, capacity),
           h('span', { className: 't3mp-check-cell' }, isSelected ? h(CheckIcon, { className: 't3mp-check' }) : null),
           h('button', {
@@ -3274,7 +3282,7 @@ window.__ModuleLoader__.load({
             ? h('div', { className: 't3mp-status', role: 'status' }, t('status.controlsUnavailable')) : null,
           compactControl ? null : controlsFeedback,
           compactControl ? null : busy ? null : saveFeedback,
-          modelsOpen && copyStatus && h('div', { className: 't3mp-copy-status', role: 'status' }, copyStatus.text),
+          modelsOpen && copyStatus && h('span', { className: 't3mp-copy-status-sr', role: 'status', 'aria-live': 'polite' }, copyStatus.text),
           modelsOpen && hasTeam && h('section', { className: 't3mp-team t3mp-team-panel', 'aria-label': t('team.settings') },
             h('label', { className: 't3mp-team-row', title: t('team.description') }, t('team.label'),
               h('input', { className: 't3mp-team-switch', type: 'checkbox', role: 'switch',
@@ -3578,6 +3586,10 @@ window.__ModuleLoader__.load({
    navigation keep the same column widths without leaving an invisible hit target. */
 .t3mp-copy { grid-column: 2; visibility: hidden; pointer-events: none; }
 .t3mp-copy svg { width: 14px; height: 14px; }
+.t3mp-copy-done, .t3mp-copy-failed { font-size: 14px; font-weight: 700; line-height: 1; }
+.t3mp-copy-done { color: var(--dsw-alias-state-success-primary); }
+.t3mp-copy-failed { color: var(--dsw-alias-state-error-primary); }
+.t3mp-copy-status-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 .t3mp-effort-glyph { display: inline-flex; align-items: flex-end; justify-content: center; gap: 1px; width: 18px; height: 18px; }
 .t3mp-effort-bar { display: block; width: 2px; height: 5px; border-radius: 2px; background: currentColor; opacity: .42; }
 .t3mp-effort-bar:nth-child(2) { height: 7px; }
