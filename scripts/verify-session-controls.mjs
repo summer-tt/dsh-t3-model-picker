@@ -419,6 +419,12 @@ try {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async id => { window.copied = id } } })
   }, sessionA)
   await desktop.locator('.t3mp-trigger').waitFor()
+  // DSH applies a superellipse to every element, including plugin buttons.
+  const corners = await desktop.addStyleTag({ content: '* { corner-shape: superellipse(1.5) }' })
+  const shape = await desktop.locator('.t3mp-trigger').evaluate(button =>
+    CSS.supports('corner-shape: superellipse(1.5)') ? getComputedStyle(button).cornerShape : null)
+  if (shape !== null) assert.equal(shape, 'round')
+  await corners.evaluate(style => style.remove())
   const sizes = await desktop.locator('.t3mp-trigger').evaluate(button => {
     const sample = button.cloneNode(true)
     sample.style.position = 'fixed'

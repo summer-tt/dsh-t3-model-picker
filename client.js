@@ -3451,7 +3451,7 @@ window.__ModuleLoader__.load({
 .t3mp-trigger {
   display: flex; align-items: center; gap: 4px; min-width: 0;
   width: fit-content; max-width: 45cqw; height: 32px; padding: 0 10px;
-  border: none; border-radius: 18px / 24px; outline: none;
+  border: none; border-radius: 18px / 24px; corner-shape: round; outline: none;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font-size: 13px; line-height: 20px; font-weight: 400; cursor: pointer;
