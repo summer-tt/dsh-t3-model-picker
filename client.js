@@ -1514,8 +1514,8 @@ window.__ModuleLoader__.load({
       const bolt = 'm13 2-9 12h7l-1 8 10-12h-7l1-8Z'
       const children = speed === 'ultrafast'
         ? [
-          h('path', { key: 'left', d: bolt, transform: 'translate(-4 1) scale(.68)' }),
-          h('path', { key: 'right', d: bolt, transform: 'translate(6 -1) scale(.68)' }),
+          h('path', { key: 'left', d: bolt, transform: 'translate(-2 1) scale(.72)' }),
+          h('path', { key: 'right', d: bolt, transform: 'translate(4 -1) scale(.72)' }),
         ]
         : h('path', { d: bolt })
       return icon(children, {
@@ -1528,10 +1528,14 @@ window.__ModuleLoader__.load({
       })
     }
 
+    function speedIconNode(speed, placement) {
+      if (speed !== 'fast' && speed !== 'ultrafast') return null
+      return h(SpeedIcon, { speed, className: `t3mp-speed-icon t3mp-speed-icon-${placement}` })
+    }
+
     function speedOptionContent(field, value, label, placement) {
       if (field !== 'speed') return label
-      const iconNode = value === 'fast' || value === 'ultrafast'
-        ? h(SpeedIcon, { speed: value, className: `t3mp-speed-icon t3mp-speed-icon-${placement}` }) : null
+      const iconNode = speedIconNode(value, placement)
       const slot = h('span', { className: `t3mp-speed-icon-slot t3mp-speed-icon-slot-${placement}`, 'aria-hidden': true }, iconNode)
       return placement === 'menu' ? h(React.Fragment, null, slot, label) : h(React.Fragment, null, label, slot)
     }
@@ -3234,7 +3238,7 @@ window.__ModuleLoader__.load({
                   edit(field, choice.value)
                   close(true)
                 },
-              }, speedOptionContent(field, choice.value, choice.label, 'menu'))))))
+              }, choice.label)))))
       })()
 
       const panelStyle = {
@@ -3294,8 +3298,7 @@ window.__ModuleLoader__.load({
             dockAnchorRef.current = event.currentTarget
             openMenu(field)
           },
-        }, h('span', { className: 't3mp-control-value' },
-          label === undefined ? t(`${field}.row`) : speedOptionContent(field, shownSpeed, label, 'trigger')),
+        }, h('span', { className: 't3mp-control-value' }, label ?? t(`${field}.row`)),
         // Reserve the widest option so the trigger box and popup can share a
         // width without clipping any localized choice.
         choices.map(choice => h('span', {
@@ -3327,6 +3330,7 @@ window.__ModuleLoader__.load({
             ? h(ProviderLogo, { providerId: displayTriggerSelection.provider, className: 't3mp-trigger-glyph' })
             : h(ChevronDownIcon, { className: 't3mp-trigger-fallback' }),
           h('span', { className: 't3mp-trigger-label' }, displayTriggerLabel),
+          speedIconNode(shownSpeed, 'trigger'),
           triggerUnavailable
             ? h('span', { className: 't3mp-badge' }, t('badge.unavailable'))
             : null,
@@ -3379,14 +3383,13 @@ window.__ModuleLoader__.load({
 .t3mp-control-value { grid-area: 1 / 1; margin-inline: 11px; }
 .t3mp-speed-icon { display: inline-block; flex: 0 0 auto; vertical-align: -2px; }
 .t3mp-speed-icon-slot { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 18px; width: 18px; height: 14px; }
-.t3mp-speed-icon-trigger { margin-left: 3px; }
+.t3mp-speed-icon-trigger { margin-left: 4px; vertical-align: -2px; }
 .t3mp-speed-icon-menu { margin-right: 4px; vertical-align: -3px; }
 .t3mp-option-measure {
   grid-area: 1 / 1; visibility: hidden; height: 0; padding-inline: 5px;
   font: inherit; font-weight: 400; font-variant-numeric: tabular-nums;
 }
 .t3mp-option-measure::before { content: attr(data-label); }
-.t3mp-speed-trigger .t3mp-option-measure::after { content: ''; display: inline-block; width: 18px; }
 .t3mp-control-trigger .t3mp-chevron { position: absolute; inset-inline-end: 0; width: 11px; height: 11px; }
 .t3mp-effort-trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: 3px;
@@ -3677,6 +3680,7 @@ window.__ModuleLoader__.load({
 .t3mp-segmented .t3mp-scale::before { content: ''; position: absolute; inset: -4px 0; }
 .t3mp-segmented .t3mp-levels { background: var(--t3mp-soft); border-radius: 999px; }
 .t3mp-segmented .t3mp-level { flex: 1 1 0; min-height: 22px; border-radius: 999px; font-size: 11.4px; font-variant-numeric: tabular-nums; }
+.t3mp-segmented .t3mp-level-text { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
 .t3mp-segmented .t3mp-level[aria-pressed="true"] {
   background: var(--t3mp-selected); color: var(--dsw-alias-bg-layer-2); font-weight: 550;
 }
