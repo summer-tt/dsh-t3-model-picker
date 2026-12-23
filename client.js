@@ -3346,7 +3346,6 @@ window.__ModuleLoader__.load({
             ? h('span', { className: 't3mp-badge' }, t('badge.unavailable'))
             : null,
           controlsError && h('span', { 'data-t3mp-controls-error': '', title: controlsError, 'aria-hidden': true }, '!'),
-          h(ChevronDownIcon, { className: open && modelsOpen ? 't3mp-chevron t3mp-chevron-open' : 't3mp-chevron' }),
         ),
         controlTrigger('speed', speedRef, speedLabel, 't3mp-speed-trigger', { 'data-t3mp-speed': speedLabel && shownSpeed }),
         controlTrigger('contextWindow', windowRef, windowLabel && compactTokens(shownWindow),
@@ -3429,7 +3428,7 @@ window.__ModuleLoader__.load({
   display: flex; align-items: center; gap: 4px; min-width: 0;
   max-width: min(360px, 45cqw); height: 28px; padding: 0 4px 0 6px;
   border: none; border-radius: 999px; outline: none;
-  background: var(--dsw-alias-interactive-bg-hover);
+  background: transparent;
   color: var(--dsw-alias-label-secondary);
   font-size: 13px; line-height: 20px; font-weight: 400; cursor: pointer;
 }
