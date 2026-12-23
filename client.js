@@ -3426,7 +3426,7 @@ window.__ModuleLoader__.load({
 
 .t3mp-trigger {
   display: flex; align-items: center; gap: 4px; min-width: 0;
-  max-width: min(360px, 45cqw); height: 28px; padding: 0 4px 0 6px;
+  max-width: min(360px, 45cqw); height: 32px; padding: 0 4px 0 6px;
   border: none; border-radius: 999px; outline: none;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
@@ -3439,6 +3439,7 @@ window.__ModuleLoader__.load({
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   display: var(--dsh-composer-model-text-display, inline-flex); align-items: baseline; gap: 5px;
 }
+.t3mp-trigger > :is(.t3mp-trigger-label, .t3mp-trigger-glyph, .t3mp-speed-icon) { transform: translateY(1px); }
 .t3mp-trigger-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t3mp-trigger-effort-separator { display: none; }
 .t3mp-trigger-effort-label { flex: 0 0 auto; color: var(--dsw-alias-label-tertiary); font-weight: 400; }
