@@ -3330,11 +3330,11 @@ window.__ModuleLoader__.load({
           disabled: locked && !open,
           onClick: () => openMenu('models'),
         },
+          shownSpeed === 'fast' || shownSpeed === 'ultrafast' ? speedIconSlot(shownSpeed, 'trigger') : null,
+          h('span', { className: 't3mp-trigger-label' }, displayTriggerLabel),
           displayTriggerSelection !== null
             ? h(ProviderLogo, { providerId: displayTriggerSelection.provider, className: 't3mp-trigger-glyph' })
             : h(ChevronDownIcon, { className: 't3mp-trigger-fallback' }),
-          h('span', { className: 't3mp-trigger-label' }, displayTriggerLabel),
-          shownSpeed === 'fast' || shownSpeed === 'ultrafast' ? speedIconSlot(shownSpeed, 'trigger') : null,
           triggerUnavailable
             ? h('span', { className: 't3mp-badge' }, t('badge.unavailable'))
             : null,
