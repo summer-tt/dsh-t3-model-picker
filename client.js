@@ -2424,6 +2424,8 @@ window.__ModuleLoader__.load({
           ? lastTriggerLabelRef.current : cachedTriggerPresentation?.label ?? commonTriggerPresentation?.label
         : null
       const displayTriggerLabel = loadingPreviousLabel ?? triggerLabel
+      const triggerVisualEffort = loadingPreviousLabel === null && triggerEffort !== undefined
+        ? String(triggerEffort).replace(/^./u, character => character.toLowerCase()) : undefined
       useLayoutEffect(() => {
         if (remoteControls?.authority.blocked === true || revokedDisplay) {
           lastTriggerLabelRef.current = null
@@ -3331,7 +3333,12 @@ window.__ModuleLoader__.load({
           onClick: () => openMenu('models'),
         },
           shownSpeed === 'fast' || shownSpeed === 'ultrafast' ? speedIconSlot(shownSpeed, 'trigger') : null,
-          h('span', { className: 't3mp-trigger-label' }, displayTriggerLabel),
+          h('span', { className: 't3mp-trigger-label' }, triggerVisualEffort === undefined
+            ? displayTriggerLabel
+            : h(React.Fragment, null,
+              h('span', { className: 't3mp-trigger-model' }, modelLabel),
+              h('span', { className: 't3mp-trigger-effort-separator', 'aria-hidden': true }, ':'),
+              h('span', { className: 't3mp-trigger-effort-label' }, triggerVisualEffort))),
           displayTriggerSelection !== null
             ? h(ProviderLogo, { providerId: displayTriggerSelection.provider, className: 't3mp-trigger-glyph' })
             : h(ChevronDownIcon, { className: 't3mp-trigger-fallback' }),
@@ -3430,8 +3437,11 @@ window.__ModuleLoader__.load({
 .t3mp-trigger:disabled { color: var(--dsw-alias-label-dimmed); cursor: default; }
 .t3mp-trigger-label {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  display: var(--dsh-composer-model-text-display, block);
+  display: var(--dsh-composer-model-text-display, inline-flex); align-items: baseline; gap: 5px;
 }
+.t3mp-trigger-model { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.t3mp-trigger-effort-separator { display: none; }
+.t3mp-trigger-effort-label { flex: 0 0 auto; color: var(--dsw-alias-label-tertiary); font-weight: 400; }
 .t3mp-trigger-effort { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .t3mp-trigger [data-t3mp-controls-error] {
   flex: none; width: 14px; line-height: 14px; text-align: center; font-size: 11px; font-weight: 700;
