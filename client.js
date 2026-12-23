@@ -3426,7 +3426,7 @@ window.__ModuleLoader__.load({
 
 .t3mp-trigger {
   display: flex; align-items: center; gap: 4px; min-width: 0;
-  max-width: min(360px, 45cqw); height: 32px; padding: 0 12px;
+  max-width: min(360px, 45cqw); height: 36px; padding: 0 4px 0 6px;
   border: none; border-radius: 999px; outline: none;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
