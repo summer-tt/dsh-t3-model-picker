@@ -2075,7 +2075,7 @@ window.__ModuleLoader__.load({
       controlOperations, guard, getBinding = NO_BINDING, remoteControls, remoteDisplay, rememberLabel, projectedEffort, waitForSelection,
       pendingTarget: selectionTarget, applySelection,
       modelControls, modelControlSelection, onSelectModelControl,
-      sessionId, composerId, registerPickerOpener, openerRef, draftMode = false, showProviderIds = false, t,
+      sessionId, composerId, getSessionScope, registerPickerOpener, openerRef, draftMode = false, showProviderIds = false, t,
     }) {
       const storedFavorites = useSnapshot(favorites)
       const favoriteState = controlledFavorites ?? storedFavorites
@@ -2489,8 +2489,14 @@ window.__ModuleLoader__.load({
         controlOperations.commit(entry, draft.changes, draft.base, draft.predecessor, select, isCurrent)
       }, [binding, controlOperations, directory, entry, getBinding, legacyIdle, remoteControls, runningNativeDraft, select, writableDraft])
 
+      const shortcutOrigin = useRef(null)
       const close = useCallback((restoreFocus, cancel = false) => {
         if (!openRef.current) return
+        const origin = shortcutOrigin.current
+        shortcutOrigin.current = null
+        const focused = document.activeElement
+        const ownsFocus = panelRef.current?.contains(focused) || rootRef.current?.contains(focused)
+          || speedRef.current?.contains(focused) || windowRef.current?.contains(focused)
         openRef.current = false
         if (cancel) draftRef.current = null
         else saveDraft()
@@ -2502,8 +2508,23 @@ window.__ModuleLoader__.load({
         setCopyStatus(null)
         setQuery('')
         setHighlight(0)
-        if (restoreFocus === true) queueMicrotask(() => { (activeTrigger.current ?? triggerRef.current)?.focus() })
-      }, [saveDraft, activeTrigger])
+        if (restoreFocus !== true || (cancel && !ownsFocus)) return
+        const trigger = activeTrigger.current ?? triggerRef.current
+        queueMicrotask(() => {
+          if (openRef.current || !rootRef.current) return
+          if (document.activeElement !== focused && document.activeElement !== document.body) return
+          if (!cancel || !origin) {
+            trigger?.focus({ preventScroll: true })
+            return
+          }
+          const { editor, session } = origin
+          if (origin.scope !== scope || getSessionScope?.() !== session || !isRendered(editor)
+            || !editor.isContentEditable || editor.closest('[inert], [aria-disabled="true"]')
+            || !rootRef.current.closest('[data-composer-card]')?.contains(editor)) return
+          // The public input facade restores Lexical's stored selection as well as focus.
+          session.get('conversation')?.input.for(session).focus()
+        })
+      }, [saveDraft, activeTrigger, getSessionScope, scope])
 
       useLayoutEffect(() => {
         closeRef.current = close
@@ -2567,11 +2588,14 @@ window.__ModuleLoader__.load({
         return registerPickerOpener?.({ sessionId, composerId }, () => showRef.current())
       }, [available, composerId, registerPickerOpener, sessionId])
 
-      /** What the trigger click and the toggle chord both do. */
+      /** Only a shortcut from this composer's editor should return to that editor. */
       const toggle = useCallback(() => {
-        if (openRef.current) close(true)
-        else show()
-      }, [close, show])
+        if (openRef.current) return close(true)
+        const editor = document.activeElement?.closest('[data-composer-input]')
+        const session = editor && rootRef.current?.closest('[data-composer-card]')?.contains(editor)
+          ? getSessionScope?.() : undefined
+        if (show() && session) shortcutOrigin.current = { editor, session, scope }
+      }, [close, show, getSessionScope, scope])
 
       const openMenu = (target) => {
         if (openRef.current && target === menu) {
@@ -4121,6 +4145,7 @@ window.__ModuleLoader__.load({
         priority: -1,
         locale: NS,
         inject: (sessionId) => {
+          const getSessionScope = () => ctx.sessions.scope?.(sessionId)
           const remote = REMOTE_PROVIDER.exec(sessionId)
           const address = ctx.sessions.subagentAddress(sessionId)
           const child = address !== undefined
@@ -4129,7 +4154,7 @@ window.__ModuleLoader__.load({
             return {
               // Zen resolves both virtual IDs on the same Host. Only its ordinary
               // Session route accepts a bare provider and selectSessionModel.
-              child,
+              child, getSessionScope,
               selectChild: child && available && remote !== null ? async (selection, signal) => {
                 signal.throwIfAborted()
                 if (ctx.sessions.subagentAddress(sessionId)?.mode !== 'continuable') throw new Error('Subagent is unavailable')
@@ -4153,7 +4178,7 @@ window.__ModuleLoader__.load({
           // The fork uses selectSessionModel on roots and selectModelByUser on children.
           const directory = ctx.modelDirectories.directoryFor(sessionId)
           return {
-            available, child,
+            available, child, getSessionScope,
             directory: directory.store,
             load: () => {
               if (available) directory.load().catch(() => { /* surfaced on the store */ })

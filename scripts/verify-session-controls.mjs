@@ -306,7 +306,7 @@ async function createPickerPage(hasTouch) {
         $on: (name, handler) => handlers.set(name, handler),
         models: { catalog: async () => ({ ok: true, value: { routableProviders: hasTouch ? [provider] : desktopGroups.map(group => group.id) } }) },
       },
-      sessions: { subagentAddress: () => undefined, binding },
+      sessions: { subagentAddress: () => undefined, binding, scope: id => window.editorScopes?.get(id) },
       modelDirectories: { directoryFor: sessionId => {
         if (!directories.has(sessionId)) directories.set(sessionId, makeDirectory(sessionId))
         return directories.get(sessionId)
@@ -349,10 +349,12 @@ async function createPickerPage(hasTouch) {
         if (!composers) return root.render(h(composerScope, null,
           h(seat.component, props), docks.map(({ component, options }) => h(component, { key: options.id }))))
         // Match the Host's wrapper. Each occurrence owns a separate composer card.
-        root.render(composers.map(({ composerId, locked }) =>
+        root.render(composers.map(({ composerId, locked, id = sessionId }) =>
           h(composerScope, { key: composerId },
             h('section', { 'data-composer': composerId },
-              h('div', { 'data-composer-card': '' }, h(seat.component, { ...props, composerId, locked })),
+              h('div', { 'data-composer-card': '' }, h(seat.component, {
+                ...props, ...seat.options.inject(id), sessionId: id, composerId, locked,
+              })),
               docks.map(({ component, options }) => h(component, { key: options.id })),
             ),
           ),
@@ -486,6 +488,81 @@ try {
   await desktop.keyboard.press('Enter')
   await desktop.waitForFunction(() => window.fixture.selectCalls.length === 1)
   assert.equal(await desktop.evaluate(() => window.fixture.selectCalls[0].model), 'deepseek-flash')
+  await desktop.evaluate(() => {
+    Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true })
+    window.editorScopes = new Map()
+    window.fixture.render('primary', false, true, undefined, 'open', [
+      { composerId: 'main', id: 'primary' }, { composerId: 'side', id: 'secondary' },
+    ])
+  })
+  const settle = () => desktop.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  const openShortcut = async () => {
+    await desktop.keyboard.press('Meta+Shift+KeyM')
+    await desktop.locator('.t3mp-search-input:focus').waitFor({ timeout: 3000 })
+  }
+  const escape = async () => {
+    await desktop.keyboard.press('Escape')
+    await desktop.locator('.t3mp-panel').waitFor({ state: 'detached' })
+    await settle()
+  }
+  for (const [seat, id] of [['main', 'primary'], ['side', 'secondary']]) {
+    const card = desktop.locator(`[data-composer="${seat}"] [data-composer-card]`)
+    await card.waitFor()
+    await card.evaluate((card, id) => {
+      const editor = document.createElement('div')
+      editor.contentEditable = 'true'
+      editor.dataset.composerInput = 'true'
+      editor.textContent = 'abcdef'
+      card.prepend(editor)
+      let range
+      editor.onblur = () => { range = getSelection().getRangeAt(0).cloneRange() }
+      const input = { focus() {
+        editor.focus()
+        getSelection().removeAllRanges()
+        getSelection().addRange(range)
+        editor.dataset.restored = 'yes'
+      } }
+      const scope = { get: name => name === 'conversation' && { input: { for: s => s === scope && input } } }
+      window.editorScopes.set(id, scope)
+    }, id)
+    const editor = card.locator('[data-composer-input]')
+    for (const query of ['', 'seek']) {
+      await editor.evaluate((node, query) => {
+        node.dataset.restored = ''
+        node.focus()
+        getSelection().setBaseAndExtent(node.firstChild, 2, node.firstChild, query ? 4 : 2)
+      }, query)
+      const draft = await editor.textContent()
+      await openShortcut()
+      assert.equal(await card.locator('.t3mp-trigger').getAttribute('aria-expanded'), 'true')
+      if (query) await desktop.keyboard.type(query)
+      await escape()
+      assert.ok(await editor.evaluate(node => document.activeElement === node && node.dataset.restored === 'yes'), seat)
+      assert.equal(await editor.textContent(), draft)
+      await desktop.keyboard.type('X')
+      assert.equal(await editor.textContent(), draft.slice(0, 2) + 'X' + draft.slice(query ? 4 : 2))
+    }
+    const button = card.locator('.t3mp-trigger')
+    await button.click()
+    await desktop.locator('.t3mp-search-input:focus').waitFor()
+    await escape()
+    assert.ok(await button.evaluate(node => document.activeElement === node))
+  }
+  const primary = desktop.locator('[data-composer="main"] [data-composer-input]')
+  const secondary = desktop.locator('[data-composer="side"] [data-composer-input]')
+  for (const action of ['click', 'focus', 'replace']) {
+    await primary.focus()
+    await openShortcut()
+    if (action === 'click') await secondary.click()
+    else {
+      if (action === 'focus') await secondary.focus()
+      else await desktop.evaluate(() => window.editorScopes.delete('primary'))
+      await escape()
+    }
+    await settle()
+    assert.ok(await primary.evaluate(node => document.activeElement !== node))
+    if (action !== 'replace') assert.ok(await secondary.evaluate(node => document.activeElement === node))
+  }
   await desktop.context().close()
 
   const page = await createPickerPage(true)
@@ -1239,7 +1316,7 @@ try {
     assert.ok(await panel.isVisible())
     await page.keyboard.press('Escape')
     await panel.waitFor({ state: 'hidden' })
-     assert.ok(await trigger.evaluate(button => document.activeElement === button))
+    assert.ok(await page.locator('#outside').evaluate(node => document.activeElement === node))
     assert.equal(preferences.get(targetAddress).speed, 'ultrafast')
 
     await pick(model)
