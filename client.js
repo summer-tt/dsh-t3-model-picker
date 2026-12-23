@@ -2836,6 +2836,13 @@ window.__ModuleLoader__.load({
 
       const hasTeam = showTeam && teamMode !== undefined && setTeamEnabled !== undefined
       const modelMenuPending = menu === 'models' && (controlsBusy || loadingControls)
+      useLayoutEffect(() => {
+        if (!open || menu !== 'models') return undefined
+        const frame = window.requestAnimationFrame(() => {
+          searchRef.current?.focus({ preventScroll: true })
+        })
+        return () => window.cancelAnimationFrame(frame)
+      }, [open, menu])
       // Align above the active button, including buttons portaled into the
       // dock. Let short results shrink and remeasure after async data arrives.
       useLayoutEffect(() => {
