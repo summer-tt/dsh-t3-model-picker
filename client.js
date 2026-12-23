@@ -3332,7 +3332,7 @@ window.__ModuleLoader__.load({
           disabled: locked && !open,
           onClick: () => openMenu('models'),
         },
-          shownSpeed === 'fast' || shownSpeed === 'ultrafast' ? speedIconSlot(shownSpeed, 'trigger') : null,
+          shownSpeed === 'fast' || shownSpeed === 'ultrafast' ? speedIconNode(shownSpeed, 'trigger') : null,
           h('span', { className: 't3mp-trigger-label' }, triggerVisualEffort === undefined
             ? displayTriggerLabel
             : h(React.Fragment, null,
@@ -3394,7 +3394,7 @@ window.__ModuleLoader__.load({
 .t3mp-control-value { grid-area: 1 / 1; margin-inline: 11px; }
 .t3mp-speed-icon { display: block; flex: 0 0 auto; }
 .t3mp-speed-icon-slot { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 22px; width: 22px; height: 18px; line-height: 1; }
-.t3mp-speed-icon-slot-trigger { margin-left: 4px; }
+.t3mp-speed-icon-trigger { margin-left: 0; }
 .t3mp-speed-icon-slot-menu { margin-right: 4px; }
 .t3mp-option-measure {
   grid-area: 1 / 1; visibility: hidden; height: 0; padding-inline: 5px;
@@ -3428,7 +3428,8 @@ window.__ModuleLoader__.load({
 .t3mp-trigger {
   display: flex; align-items: center; gap: 4px; min-width: 0;
   max-width: min(360px, 45cqw); height: 28px; padding: 0 4px 0 6px;
-  border: none; border-radius: 8px; outline: none; background: transparent;
+  border: none; border-radius: 999px; outline: none;
+  background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-secondary);
   font-size: 13px; line-height: 20px; font-weight: 400; cursor: pointer;
 }
