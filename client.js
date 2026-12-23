@@ -2243,9 +2243,9 @@ window.__ModuleLoader__.load({
       const pendingChanges = Object.assign({}, ...pending.map(batch => batch.changes))
       const pendingWindowId = entry?.inactive ? undefined : confirmed?.pendingWindow?.id
       const draftControls = draftMode && current !== null && record(modelControls) ? modelControls : undefined
-      const draftControlsPending = draftMode && current !== null
+      const draftControlsPending = draftMode
         && typeof onSelectModelControl === 'function'
-        && (!record(modelControls) || !Object.hasOwn(modelControls, 'speed') || !Object.hasOwn(modelControls, 'contextWindow'))
+        && !record(modelControls)
       const draftSpeed = validControl(draftControls?.speed, speed => SPEEDS.has(speed)) ? draftControls.speed : undefined
       const draftWindow = validControl(draftControls?.contextWindow, validTokens) ? draftControls.contextWindow : undefined
       const values = {
@@ -3211,7 +3211,7 @@ window.__ModuleLoader__.load({
 
       const panelStyle = {
         ...(menuPos ?? { left: 0, top: 0 }),
-        visibility: menuReady && (!draftControlsPending || modelPanelForceVisibleRef.current)
+        visibility: menuReady && (!draftControlsPending || modelPanelShownRef.current || modelPanelForceVisibleRef.current)
           && (!modelMenuPending || modelPanelShownRef.current) ? 'visible' : 'hidden',
       }
       const panel = open && h('div', {

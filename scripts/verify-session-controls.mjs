@@ -193,6 +193,7 @@ async function createPickerPage(hasTouch) {
       return bindings.get(sessionId)
     }
     let dictionary
+    const localeListeners = new Set()
     let revision = 0
     let selectError
     const handlers = new Map()
@@ -273,11 +274,21 @@ async function createPickerPage(hasTouch) {
     window.startPicker = () => definition.factory(pkg => ({
       react: React, 'react-dom': ReactDOM, '@deepseek-ai/dsh-client-ui-primitives/client': {},
     })[pkg]).apply({
-      locale: { register: (_, values) => {
-        dictionary = values.en
-        window.fixture.setLocale = language => { dictionary = values[language] }
-      } },
-      provide() {},
+      locale: {
+        register: (_, values) => {
+          dictionary = values.en
+          window.fixture.setLocale = language => {
+            dictionary = values[language]
+            for (const listener of localeListeners) listener()
+          }
+        },
+        bind: () => (name, params = {}) => dictionary[name].replace(/\{(\w+)\}/g, (_, param) => params[param]),
+        getSnapshot: () => dictionary,
+        subscribe: listener => { localeListeners.add(listener); return () => localeListeners.delete(listener) },
+      },
+      provide(name, value) {
+        if (name === 't3ModelPicker') window.draftPicker = value.DraftPicker
+      },
       effect: fn => fn(),
       on: (name, handler) => handlers.set(name, handler),
       inject: (keys, setup) => {
@@ -344,6 +355,21 @@ async function createPickerPage(hasTouch) {
               h('div', { 'data-composer-card': '' }, h(seat.component, { ...props, composerId, locked })),
               docks.map(({ component, options }) => h(component, { key: options.id })),
             ),
+          ),
+        ))
+      },
+      renderDraft({ catalog = null, selection = null, modelControls, modelControlSelection } = {}) {
+        if (typeof window.draftPicker !== 'function') throw new Error('draft picker provider missing')
+        root.render(h(composerScope, { key: 'draft-fixture' },
+          h('section', { 'data-draft-composer': '' },
+            h(window.draftPicker, {
+              hostId: 'local', catalog, selection, modelControls, modelControlSelection,
+              onSelect: value => { window.draftSelection = value },
+              onSelectModelControl: (field, value) => {
+                window.draftControlChanges = [...(window.draftControlChanges ?? []), { field, value }]
+              },
+            }),
+            docks.map(({ component, options }) => h(component, { key: options.id })),
           ),
         ))
       },
@@ -442,6 +468,46 @@ try {
   const page = await createPickerPage(true)
   const trigger = page.locator('.t3mp-trigger')
   const panel = page.getByRole('dialog')
+  const draftReasoning = { defaultEffort: 'medium', efforts: ['low', 'medium', 'high'].map(id => ({ id, name: id })) }
+  const draftCatalog = {
+    groups: [{ id: provider, name: 'Magpie', models: [{ id: model, name: model, reasoning: draftReasoning }] }],
+    failures: [], routableProviders: [provider], default: { provider, model },
+  }
+  assert.equal(await page.evaluate(() => typeof window.draftPicker), 'function', 'draft picker provider is available')
+  await page.evaluate(() => window.fixture.renderDraft())
+  const draftTrigger = page.locator('[data-draft-composer] .t3mp-trigger')
+  if (await draftTrigger.count() === 0) throw new Error(`draft render failed: ${pageErrors.map(error => error.stack ?? error.message).join(' | ')}`)
+  await draftTrigger.waitFor()
+  await draftTrigger.click()
+  const draftPanel = page.locator('.t3mp-panel')
+  await draftPanel.waitFor({ state: 'attached' })
+  await page.waitForTimeout(180)
+  assert.equal(await draftPanel.evaluate(node => getComputedStyle(node).visibility), 'hidden',
+    'new-session picker stays hidden until draft controls are complete')
+  await page.evaluate(catalog => window.fixture.renderDraft({ catalog }), draftCatalog)
+  await page.waitForTimeout(40)
+  assert.equal(await draftPanel.evaluate(node => getComputedStyle(node).visibility), 'hidden',
+    'catalog default arrival does not reveal an incomplete new-session picker')
+  await page.evaluate(catalog => window.fixture.renderDraft({
+    catalog,
+    modelControls: { efforts: ['low', 'medium', 'high'] },
+  }), draftCatalog)
+  await page.waitForFunction(() => document.querySelector('.t3mp-panel')
+    && getComputedStyle(document.querySelector('.t3mp-panel')).visibility === 'visible')
+  await page.evaluate(catalog => window.fixture.renderDraft({ catalog }), draftCatalog)
+  await page.waitForTimeout(40)
+  assert.equal(await draftPanel.evaluate(node => getComputedStyle(node).visibility), 'visible',
+    'a transient draft-controls refresh does not hide an already visible picker')
+  await page.evaluate(catalog => window.fixture.renderDraft({
+    catalog,
+    modelControls: { speed: 'fast', contextWindow: 500000, efforts: ['low', 'medium', 'high'] },
+    modelControlSelection: { speed: 'fast', contextWindow: 500000 },
+  }), draftCatalog)
+  await page.waitForFunction(() => document.querySelector('.t3mp-panel')
+    && getComputedStyle(document.querySelector('.t3mp-panel')).visibility === 'visible')
+  await page.keyboard.press('Escape')
+  await page.evaluate(sessionId => window.fixture.render(sessionId), sessionA)
+  await page.locator('.t3mp-trigger').waitFor()
   const control = (field, button) => ({
     field, button: button === undefined ? null : page.locator(button), slider: panel.locator(`[data-t3mp-control="${field}"]`),
   })
