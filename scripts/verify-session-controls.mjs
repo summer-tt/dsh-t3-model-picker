@@ -419,6 +419,23 @@ try {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async id => { window.copied = id } } })
   }, sessionA)
   await desktop.locator('.t3mp-trigger').waitFor()
+  const sizes = await desktop.locator('.t3mp-trigger').evaluate(button => {
+    const sample = button.cloneNode(true)
+    sample.style.position = 'fixed'
+    button.after(sample)
+    const measure = text => {
+      sample.querySelector('.t3mp-trigger-label').textContent = text
+      const box = sample.getBoundingClientRect()
+      return { width: box.width, height: box.height,
+        left: sample.firstElementChild.getBoundingClientRect().left - box.left,
+        right: box.right - sample.lastElementChild.getBoundingClientRect().right }
+    }
+    const results = [measure('gpt low'), measure('codex/gpt-6.3-astra medium')]
+    sample.remove()
+    return results
+  })
+  assert.ok(sizes[0].width < sizes[1].width)
+  assert.ok(sizes.every(s => s.height === 32 && s.left === 10 && s.right === 10), JSON.stringify(sizes))
   await desktop.locator('.t3mp-trigger').click()
   const selectedRow = desktop.locator('.t3mp-row:has([data-t3mp-row][aria-pressed="true"])')
   const copy = selectedRow.locator('.t3mp-copy')
