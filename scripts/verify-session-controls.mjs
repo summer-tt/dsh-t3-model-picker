@@ -225,8 +225,8 @@ async function createPickerPage(hasTouch) {
         { id: 'gpt-6.1-mini', name: 'GPT-6.1 Mini', contextWindow: 256000 },
       ] },
     ]
-    const makeDirectory = (sessionId, modelReasoning = reasoning) => {
-      const groups = hasTouch ? [{ id: provider, name: 'Magpie', models: [model, otherModel].map(id => ({ id, name: id, reasoning: modelReasoning })) }] : desktopGroups
+    const makeDirectory = (sessionId, modelReasoning = reasoning, customGroups) => {
+      const groups = customGroups ?? (hasTouch ? [{ id: provider, name: 'Magpie', models: [model, otherModel].map(id => ({ id, name: id, reasoning: modelReasoning })) }] : desktopGroups)
       let state = { status: 'ready', current: { provider, model }, groups, error: null, failures: [] }
       const listeners = new Set()
       const publish = () => { for (const listener of listeners) listener() }
@@ -382,6 +382,7 @@ async function createPickerPage(hasTouch) {
         ))
       },
       setEfforts(sessionId, efforts) { directories.set(sessionId, makeDirectory(sessionId, { efforts })) },
+      setGroups(sessionId, groups) { directories.set(sessionId, makeDirectory(sessionId, reasoning, groups)) },
       update(sessionId, selection) { directories.get(sessionId).update(selection) },
       added(sessionId, agentAvailable) { handlers.get('api-session/added')?.({ sessionId, agentAvailable }) },
       refresh() { handlers.get('settings/document-updated')() },
@@ -1910,6 +1911,850 @@ try {
     assert.deepEqual(posts().at(-1).changes, { speed: 'ultrafast', contextWindow: 272000 })
     assert.deepEqual(await page.evaluate(id => window.fixture.selectCalls.filter(x => x.sessionId === id), id),
       [{ sessionId: id, provider, model: otherModel, reasoningEffort: 'high' }])
+  }
+
+  // ── Search settle: implicit preselection of the first filtered result ─────
+  // Stopping input for 350 ms previews visibleRows[0] and its controls without
+  // writing anything. Implicit previews never commit on outside click; an
+  // explicit gesture upgrades them and keeps control changes. Each case is
+  // isolated and failures are collected so one RED run reports every gap.
+  const searchSettleCurrent = { speed: 'Ultrafast', contextWindow: '872000 tokens' }
+  const searchSettleTarget = { speed: 'Standard', contextWindow: '272000 tokens' }
+  const searchSettlePrefs = {
+    current: { speed: 'ultrafast', contextWindow: 872000 },
+    target: { speed: 'standard', contextWindow: 272000 },
+  }
+  // A deterministic three-row catalog for cases that need two filtered
+  // results: Sol is the current model, while "astra" ranks Astra One before
+  // Astra Two by equal score and model order.
+  const setSearchSettleGroups = (id, { firstRowNoReasoning = false } = {}) => page.evaluate(([id, firstRowNoReasoning]) => {
+    const reasoning = { defaultEffort: 'medium', efforts: ['low', 'medium', 'high'].map(level => ({ id: level, name: level })) }
+    const astra = { id: 'codex/gpt-6.2-astra', name: 'Astra One', ...(firstRowNoReasoning ? {} : { reasoning }) }
+    window.fixture.setGroups(id, [{
+      id: 'magpie', name: 'Magpie',
+      models: [
+        { id: 'codex/gpt-6.2-sol', name: 'Sol', reasoning },
+        astra,
+        { id: 'focus-model', name: 'Astra Two', reasoning },
+      ],
+    }])
+  }, [id, firstRowNoReasoning])
+  const watchSearchSettleTiming = () => page.evaluate(() => {
+    const timing = window.__searchSettleTiming = {
+      inputs: [], pointers: [], pointerups: [], arrows: [], pending: undefined,
+    }
+    document.querySelector('.t3mp-search-input').addEventListener('input',
+      () => { timing.inputs.push(performance.now()) }, { capture: true })
+    document.querySelector('.t3mp-panel').addEventListener('pointerdown',
+      () => { timing.pointers.push(performance.now()) }, { capture: true })
+    document.querySelector('.t3mp-panel').addEventListener('pointerup',
+      () => { timing.pointerups.push(performance.now()) }, { capture: true })
+    document.querySelector('.t3mp-panel').addEventListener('keydown', event => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') timing.arrows.push(performance.now())
+    }, { capture: true })
+    const observer = new MutationObserver(() => {
+      if (timing.pending === undefined && document.querySelector('.t3mp-settings[aria-busy="true"]')) {
+        timing.pending = performance.now()
+      }
+    })
+    observer.observe(document.querySelector('.t3mp-panel'), {
+      attributes: true, attributeFilter: ['aria-busy'], subtree: true, childList: true,
+    })
+    timing.observer = observer
+  })
+  const readSearchSettleTiming = () => page.evaluate(() => {
+    const timing = window.__searchSettleTiming
+    if (timing === undefined) return undefined
+    timing.observer?.disconnect()
+    const result = {
+      inputs: [...timing.inputs], pointers: [...timing.pointers], pointerups: [...timing.pointerups],
+      arrows: [...timing.arrows], pending: timing.pending,
+    }
+    delete window.__searchSettleTiming
+    return result
+  })
+  const watchSearchSettleInteraction = () => page.evaluate(() => {
+    const timing = window.__searchSettleInteraction = {
+      input: undefined, secondRowHover: undefined, out: undefined, secondRowFocus: undefined,
+    }
+    const input = document.querySelector('.t3mp-search-input')
+    const onInput = () => { timing.input ??= performance.now() }
+    const onMove = event => {
+      const target = event.target instanceof Element ? event.target : null
+      const row = target?.closest('.t3mp-row')
+      if (timing.secondRowHover === undefined && row?.querySelector('.t3mp-row-name')?.textContent === 'Astra Two') {
+        timing.secondRowHover = performance.now()
+      } else if (timing.secondRowHover !== undefined && timing.out === undefined && !target?.closest('.t3mp-panel')) {
+        timing.out = performance.now()
+      }
+    }
+    const onFocus = event => {
+      const target = event.target instanceof Element ? event.target : null
+      const row = target?.closest('.t3mp-row')
+      if (timing.secondRowFocus === undefined && row?.querySelector('.t3mp-row-name')?.textContent === 'Astra Two') {
+        timing.secondRowFocus = performance.now()
+      }
+    }
+    input.addEventListener('input', onInput, { capture: true })
+    document.addEventListener('mousemove', onMove, { capture: true })
+    document.addEventListener('focusin', onFocus, { capture: true })
+    timing.dispose = () => {
+      input.removeEventListener('input', onInput, { capture: true })
+      document.removeEventListener('mousemove', onMove, { capture: true })
+      document.removeEventListener('focusin', onFocus, { capture: true })
+    }
+  })
+  const readSearchSettleInteraction = () => page.evaluate(() => {
+    const timing = window.__searchSettleInteraction
+    if (timing === undefined) return undefined
+    timing.dispose?.()
+    const result = {
+      input: timing.input, secondRowHover: timing.secondRowHover,
+      out: timing.out, secondRowFocus: timing.secondRowFocus,
+    }
+    delete window.__searchSettleInteraction
+    return result
+  })
+  const readSearchSettleRowState = () => page.evaluate(() => {
+    const names = selector => [...document.querySelectorAll(selector)]
+      .map(row => row.querySelector('.t3mp-row-name')?.textContent ?? null)
+    const active = document.activeElement
+    const focus = active?.classList?.contains('t3mp-search-input') ? 'search'
+      : active?.matches?.('[data-t3mp-row]')
+        ? (active.closest('.t3mp-row')?.querySelector('.t3mp-row-name')?.textContent ?? 'row')
+        : active?.getAttribute?.('data-t3mp-control') ?? active?.tagName ?? null
+    return { selected: names('.t3mp-row-selected'), active: names('.t3mp-row-active'), focus }
+  })
+  const focusedSearchSettleRow = () => page.evaluate(() => {
+    const node = document.activeElement
+    if (!(node instanceof Element) || !node.matches('[data-t3mp-row]')) return null
+    return node.closest('.t3mp-row')?.querySelector('.t3mp-row-name')?.textContent ?? null
+  })
+  const readSearchSettleControls = () => page.evaluate(() => {
+    const settings = document.querySelector('.t3mp-settings')
+    const read = field => document.querySelector(`[data-t3mp-control="${field}"]`)?.getAttribute('aria-valuetext') ?? null
+    return {
+      busy: settings?.getAttribute('aria-busy') === 'true',
+      speed: read('speed'), contextWindow: read('contextWindow'), effort: read('effort'),
+    }
+  })
+  const assertSearchSettleControls = async (expected, label) => {
+    const actual = await readSearchSettleControls()
+    assert.equal(actual.busy, false, `${label}: the controls are still pending (${JSON.stringify(actual)})`)
+    for (const [field, value] of Object.entries(expected)) {
+      assert.equal(actual[field], value, `${label}: expected ${field} ${JSON.stringify(value)}; got ${JSON.stringify(actual)}`)
+    }
+  }
+  const waitSearchSettleControls = async (expected, label) => {
+    try {
+      await page.waitForFunction(wanted => {
+        const settings = document.querySelector('.t3mp-settings')
+        if (!settings || settings.getAttribute('aria-busy') === 'true') return false
+        const read = field => document.querySelector(`[data-t3mp-control="${field}"]`)?.getAttribute('aria-valuetext')
+        return Object.entries(wanted).every(([field, value]) => read(field) === value)
+      }, expected, { timeout: 2500 })
+    } catch {
+      const actual = await readSearchSettleControls()
+      assert.fail(`${label}: expected ${JSON.stringify(expected)}; got ${JSON.stringify(actual)}`)
+    }
+  }
+  const searchSettleFrame = () => page.evaluate(
+    () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  )
+  const renderSearchSettle = async (id, search) => {
+    preferences.set(key(id), { ...searchSettlePrefs.current })
+    preferences.set('preview', { ...searchSettlePrefs.target })
+    await renderLocal(id, false)
+    await openModel()
+    await waitValue(speed, 'Ultrafast')
+    await waitValue(windowSize, '872000 tokens')
+    await assertSearchSettleControls(searchSettleCurrent, 'current model before searching')
+    if (search !== undefined) await queryBox.fill(search)
+  }
+  const searchSettleFailures = []
+  let searchSettlePassed = 0
+  const searchSettleCase = async (title, id, run) => {
+    try {
+      await run(id)
+      searchSettlePassed += 1
+    } catch (error) {
+      searchSettleFailures.push({ title, message: error?.message ?? String(error) })
+    } finally {
+      try {
+        await page.evaluate(active => {
+          const timing = window.__searchSettleTiming
+          if (timing !== undefined) {
+            timing.observer?.disconnect()
+            delete window.__searchSettleTiming
+          }
+          const interaction = window.__searchSettleInteraction
+          if (interaction !== undefined) {
+            interaction.dispose?.()
+            delete window.__searchSettleInteraction
+          }
+          const pending = window.fixture.selects.findLast(item => !item.released && item.sessionId === active)
+          if (pending) window.fixture.releaseSelect(active)
+        }, id)
+        if (await panel.isVisible()) {
+          await page.keyboard.press('Escape')
+          await panel.waitFor({ state: 'hidden' })
+        }
+        await searchSettleFrame()
+      } catch (error) {
+        searchSettleFailures.push({ title: `${title} (cleanup)`, message: error?.message ?? String(error) })
+      }
+      preferences.delete('preview')
+    }
+  }
+
+  await searchSettleCase('1 stopping input previews the first result and follows its controls', 'search-settle-1', async id => {
+    await renderSearchSettle(id)
+    await watchSearchSettleTiming()
+    await queryBox.fill('astra')
+    await waitSearchSettleControls(searchSettleTarget, '1 first result preview')
+    const timing = await readSearchSettleTiming()
+    assert.equal(timing.inputs.length, 1, `1 settle input observed: ${JSON.stringify(timing)}`)
+    assert.ok(timing.pending !== undefined, `1 settle pending state observed before the capability query: ${JSON.stringify(timing)}`)
+    assert.ok(timing.pending - timing.inputs[0] >= 300,
+      `1 preview waits for the 350 ms settle window: ${JSON.stringify(timing)}`)
+    const firstRow = panel.locator('.t3mp-row').first()
+    assert.ok(await firstRow.evaluate(row => row.classList.contains('t3mp-row-selected')), '1 first row becomes the preselection')
+    assert.match(await firstRow.innerText(), /codex\/gpt-6\.2-astra/)
+    assert.equal(await page.locator('.t3mp-trigger-label').textContent(), `${model}:medium`,
+      '1 the trigger keeps the current model while previewing')
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+  })
+
+  await searchSettleCase('1b consecutive input on the same first row restarts the settle window', 'search-settle-1b', async id => {
+    await renderSearchSettle(id)
+    await watchSearchSettleTiming()
+    await queryBox.fill('ast')
+    await page.waitForTimeout(150)
+    await queryBox.fill('astra')
+    await waitSearchSettleControls(searchSettleTarget, '1b first result preview')
+    const timing = await readSearchSettleTiming()
+    assert.equal(timing.inputs.length, 2, `1b both inputs observed inside one window: ${JSON.stringify(timing)}`)
+    assert.ok(timing.inputs[1] - timing.inputs[0] < 300,
+      `1b fixture typed both queries inside one settle window: ${JSON.stringify(timing)}`)
+    assert.ok(timing.pending !== undefined, `1b settle pending observed: ${JSON.stringify(timing)}`)
+    assert.ok(timing.pending - timing.inputs[1] >= 300,
+      `1b settle restarts from the last input: ${JSON.stringify(timing)}`)
+    assert.ok(timing.pending - timing.inputs[0] >= 450,
+      `1b settle did not fire from the first input: ${JSON.stringify(timing)}`)
+    assert.match(await panel.locator('.t3mp-row').first().innerText(), /codex\/gpt-6\.2-astra/)
+  })
+
+  await searchSettleCase('2 implicit preview writes nothing', 'search-settle-2', async id => {
+    await renderSearchSettle(id)
+    const before = posts().length
+    await queryBox.fill('astra')
+    await waitSearchSettleControls(searchSettleTarget, '2 first result preview')
+    await page.waitForTimeout(450)
+    assert.equal(posts().length, before, '2 no session-controls POST while the preview settles')
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false,
+      '2 implicit preview does not switch the model')
+    assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+    assert.equal(preferences.get(key(id)).contextWindow, 872000)
+  })
+
+  await searchSettleCase('3 continuing to type revokes the preview', 'search-settle-3', async id => {
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, '3 implicit preview')
+    await queryBox.fill('astraz')
+    await page.waitForFunction(() => document.querySelectorAll('.t3mp-row').length === 0 && document.querySelector('.t3mp-empty'))
+    await waitSearchSettleControls(searchSettleCurrent, '3 typing reverts to the current model')
+    await page.waitForTimeout(450)
+    await assertSearchSettleControls(searchSettleCurrent, '3 empty results stay unpreselected')
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+    await queryBox.fill('astra')
+    await waitSearchSettleControls(searchSettleTarget, '3 implicit preview before the query change')
+    await queryBox.fill('ast')
+    await waitSearchSettleControls(searchSettleCurrent, '3 a changed query with the same first row clears the preview')
+    await waitSearchSettleControls(searchSettleTarget, '3 the same first row settles again for the new query')
+    assert.match(await panel.locator('.t3mp-row').first().innerText(), /codex\/gpt-6\.2-astra/)
+    await watchSearchSettleTiming()
+    await queryBox.fill('codex')
+    const secondRow = rowFor('codex/gpt-6.2-astra').first()
+    const box = await secondRow.boundingBox()
+    assert.ok(box, '3 the second row is visible for an in-window selection')
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    const timing = await readSearchSettleTiming()
+    assert.ok(timing.inputs.length === 1 && timing.pointers.length >= 1, `3 in-window click timing observed: ${JSON.stringify(timing)}`)
+    assert.ok(timing.pointers[0] - timing.inputs[0] < 300,
+      `3 the second row is selected inside the settle window: ${JSON.stringify(timing)}`)
+    await waitSearchSettleControls(searchSettleTarget, '3 an in-window second row selection previews Astra')
+    await page.waitForTimeout(600)
+    await assertSearchSettleControls(searchSettleTarget, '3 the explicit second row survives the settle window')
+    const selected = panel.locator('.t3mp-row-selected')
+    assert.equal(await selected.count(), 1)
+    assert.match(await selected.first().innerText(), /codex\/gpt-6\.2-astra/)
+    assert.equal(await selected.first().locator('.t3mp-row-name').textContent(), 'codex/gpt-6.2-astra')
+    assert.equal(await panel.locator('.t3mp-row-active').count(), 0,
+      '3 the explicit row click keeps its highlight and no implicit branch activates the first row')
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+  })
+
+  await searchSettleCase('4 outside click does not commit an implicit preview', 'search-settle-4', async id => {
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, '4 implicit preview')
+    const before = posts().length
+    await closePicker()
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false,
+      '4 outside click must not select the previewed model')
+    assert.equal(posts().length, before, '4 outside click must not write controls')
+    assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+    await openModel()
+    await waitSearchSettleControls(searchSettleCurrent, '4 reopening shows the current model')
+    await page.waitForTimeout(450)
+    await assertSearchSettleControls(searchSettleCurrent, '4 reopening without a query never previews')
+  })
+
+  await searchSettleCase('5 Enter commits the previewed row', 'search-settle-5', async id => {
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, '5 implicit preview')
+    const before = posts().length
+    await queryBox.focus()
+    await page.keyboard.press('Enter')
+    await panel.waitFor({ state: 'hidden' })
+    await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+    assert.deepEqual(await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id),
+      [{ sessionId: id, provider, model: otherModel, reasoningEffort: 'medium' }])
+    assert.equal(posts().length, before, '5 Enter switches without a controls write')
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    await searchSettleFrame()
+    assert.equal(posts().length, before)
+    assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+  })
+
+  await searchSettleCase('6 IME composition postpones the preview until compositionend', 'search-settle-6', async id => {
+    await renderSearchSettle(id)
+    await queryBox.focus()
+    await queryBox.evaluate(node => { node.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' })) })
+    await queryBox.evaluate(node => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(node, 'astra')
+      node.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await page.waitForFunction(() => document.querySelectorAll('.t3mp-row').length === 1)
+    await page.waitForTimeout(500)
+    await assertSearchSettleControls(searchSettleCurrent, '6 composing does not preview')
+    assert.match(await panel.locator('.t3mp-row').first().innerText(), /codex\/gpt-6\.2-astra/)
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+    await queryBox.evaluate(node => { node.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'astra' })) })
+    await waitSearchSettleControls(searchSettleTarget, '6 compositionend settles on the first row')
+    assert.ok(await panel.locator('.t3mp-row').first().evaluate(row => row.classList.contains('t3mp-row-selected')))
+  })
+
+  await searchSettleCase('7 Escape cancels the implicit preview', 'search-settle-7', async id => {
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, '7 implicit preview')
+    const before = posts().length
+    await page.keyboard.press('Escape')
+    await panel.waitFor({ state: 'hidden' })
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+    assert.equal(posts().length, before)
+    await openModel()
+    await waitSearchSettleControls(searchSettleCurrent, '7 reopening shows the current model')
+    await page.waitForTimeout(450)
+    await assertSearchSettleControls(searchSettleCurrent, '7 Escape leaves no pending preview')
+    await closePicker()
+  })
+
+  await searchSettleCase('8a control click upgrades the implicit preview and commits its changes', 'search-settle-8a', async id => {
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, '8a implicit preview')
+    const before = posts().length
+    const speedLevels = controlRowFor('speed').locator('.t3mp-level')
+    assert.equal(await speedLevels.nth(1).textContent(), 'Fast')
+    await speedLevels.nth(1).click()
+    await waitSearchSettleControls({ speed: 'Fast' }, '8a speed change')
+    await controlRowFor('contextWindow').locator('.t3mp-level').nth(1).click()
+    await waitSearchSettleControls({ speed: 'Fast', contextWindow: '500000 tokens' }, '8a context window change')
+    assert.equal(posts().length, before, '8a control changes stay local while the card is open')
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false,
+      '8a a control change must not switch the model before outside click')
+    await closePicker()
+    await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+    assert.deepEqual(await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id),
+      [{ sessionId: id, provider, model: otherModel, reasoningEffort: 'medium' }])
+    assert.equal(posts().length, before, '8a outside click waits for the switch receipt before writing')
+    const saved = page.waitForResponse(r => r.request().method() === 'POST'
+      && r.request().postDataJSON()?.sessionId === id && r.url().endsWith('/api/magpie-session-controls'))
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    const response = await saved
+    assert.equal(response.status(), 200)
+    assert.deepEqual(response.request().postDataJSON().changes, { speed: 'fast', contextWindow: 500000 })
+    assert.equal(response.request().postDataJSON().model, otherModel)
+    assert.equal(posts().length, before + 1)
+    assert.equal(preferences.get(key(id, otherModel)).speed, 'fast')
+  })
+
+  await searchSettleCase('8b Tab upgrades the implicit preview and keeps control changes', 'search-settle-8b', async id => {
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, '8b implicit preview')
+    const before = posts().length
+    await queryBox.focus()
+    await page.keyboard.press('Tab')
+    await waitSearchSettleControls({ effort: 'high', speed: 'Standard', contextWindow: '272000 tokens' },
+      '8b Tab raises the effort preview explicitly')
+    await controlRowFor('speed').locator('.t3mp-level').nth(1).click()
+    await waitSearchSettleControls({ effort: 'high', speed: 'Fast', contextWindow: '272000 tokens' },
+      '8b a later control change merges with the Tab effort')
+    assert.equal(posts().length, before)
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+    await closePicker()
+    await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+    assert.deepEqual(await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id),
+      [{ sessionId: id, provider, model: otherModel, reasoningEffort: 'high' }])
+    assert.equal(posts().length, before)
+    const saved = page.waitForResponse(r => r.request().method() === 'POST'
+      && r.request().postDataJSON()?.sessionId === id && r.url().endsWith('/api/magpie-session-controls'))
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    const response = await saved
+    assert.equal(response.status(), 200)
+    assert.deepEqual(response.request().postDataJSON().changes, { speed: 'fast' })
+    assert.equal(posts().length, before + 1)
+    assert.equal(preferences.get(key(id, otherModel)).speed, 'fast')
+  })
+
+  await searchSettleCase('8c row click upgrades the implicit preview', 'search-settle-8c', async id => {
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, '8c implicit preview')
+    const before = posts().length
+    await rowFor(otherModel).first().click()
+    assert.ok(await panel.isVisible())
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+    assert.equal(posts().length, before)
+    await closePicker()
+    await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+    assert.deepEqual(await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id),
+      [{ sessionId: id, provider, model: otherModel, reasoningEffort: 'medium' }])
+    assert.equal(posts().length, before)
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    await searchSettleFrame()
+    assert.equal(posts().length, before)
+  })
+
+  await searchSettleCase('8d arrow key moves to the second row without the timer overwriting it', 'search-settle-8d', async id => {
+    await setSearchSettleGroups(id)
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, '8d implicit preview on the first row')
+    const rows = panel.locator('.t3mp-row')
+    assert.equal(await rows.count(), 2)
+    assert.equal(await rows.nth(0).locator('.t3mp-row-name').textContent(), 'Astra One')
+    assert.equal(await rows.nth(1).locator('.t3mp-row-name').textContent(), 'Astra Two')
+    const before = posts().length
+    await queryBox.focus()
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(() => document.querySelector('.t3mp-row-selected .t3mp-row-name')?.textContent === 'Astra Two')
+    await waitSearchSettleControls(searchSettleTarget, '8d arrow selection previews the second row')
+    assert.equal(await panel.locator('.t3mp-row-active').count(), 1,
+      '8d the arrow selection becomes the keyboard-active row')
+    assert.equal(await panel.locator('.t3mp-row-active .t3mp-row-name').textContent(), 'Astra Two')
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+    await page.waitForTimeout(600)
+    await assertSearchSettleControls(searchSettleTarget, '8d the timer does not overwrite the arrow selection')
+    const selected = panel.locator('.t3mp-row-selected')
+    assert.equal(await selected.count(), 1)
+    assert.equal(await selected.first().locator('.t3mp-row-name').textContent(), 'Astra Two')
+    assert.equal(await panel.locator('.t3mp-row-active').count(), 1)
+    assert.equal(await panel.locator('.t3mp-row-active .t3mp-row-name').textContent(), 'Astra Two')
+    assert.equal(posts().length, before)
+    await closePicker()
+    await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+    assert.deepEqual(await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id),
+      [{ sessionId: id, provider, model: 'focus-model', reasoningEffort: 'medium' }])
+    assert.equal(posts().length, before)
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    await searchSettleFrame()
+    assert.equal(posts().length, before)
+  })
+
+  await searchSettleCase('8e same-model implicit preview keeps control edits on outside click', 'search-settle-8e', async id => {
+    await renderSearchSettle(id, 'codex')
+    await page.waitForFunction(() => document.querySelectorAll('.t3mp-row').length === 2)
+    const rows = panel.locator('.t3mp-row')
+    assert.match(await rows.nth(0).innerText(), /codex\/gpt-6\.2-sol/)
+    assert.match(await rows.nth(1).innerText(), /codex\/gpt-6\.2-astra/)
+    await page.waitForTimeout(500)
+    assert.ok(await rows.nth(0).evaluate(row => row.classList.contains('t3mp-row-active')),
+      '8e the same-model candidate keeps keyboard navigation before hovering')
+    await rows.nth(1).hover()
+    await searchSettleFrame()
+    assert.equal(await panel.locator('.t3mp-row-active').count(), 1,
+      '8e hovering the second row does not clear the implicit candidate')
+    assert.ok(await rows.nth(0).evaluate(row => row.classList.contains('t3mp-row-active')))
+    assert.match(await panel.locator('.t3mp-row-selected').innerText(), /codex\/gpt-6\.2-sol/)
+    const before = posts().length
+    await controlRowFor('speed').locator('.t3mp-level').nth(1).click()
+    await waitSearchSettleControls({ speed: 'Fast' }, '8e same-model control change')
+    assert.equal(posts().length, before)
+    const write = page.waitForResponse(r => r.request().method() === 'POST'
+      && r.request().postDataJSON()?.sessionId === id && r.url().endsWith('/api/magpie-session-controls'))
+    await closePicker()
+    const response = await write
+    assert.equal(response.status(), 200)
+    assert.deepEqual(response.request().postDataJSON().changes, { speed: 'fast' })
+    assert.equal(response.request().postDataJSON().model, model)
+    assert.equal(posts().length, before + 1)
+    assert.equal(preferences.get(key(id)).speed, 'fast')
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+  })
+
+  await searchSettleCase('9 unavailable first result is not preselected', 'search-settle-9', async id => {
+    await page.evaluate(id => {
+      const reasoning = { defaultEffort: 'medium', efforts: ['low', 'medium', 'high'].map(level => ({ id: level, name: level })) }
+      window.fixture.setGroups(id, [
+        { id: 'magpie', name: 'Magpie', models: [
+          { id: 'codex/gpt-6.2-sol', name: 'codex/gpt-6.2-sol', reasoning },
+          { id: 'codex/gpt-6.2-astra', name: 'codex/gpt-6.2-astra', reasoning },
+        ] },
+        { id: 'offline-provider', name: 'Offline', models: [{ id: 'offline-astra', name: 'offline-astra' }] },
+      ])
+    }, id)
+    preferences.set(key(id), { ...searchSettlePrefs.current })
+    preferences.set('preview', { ...searchSettlePrefs.target })
+    await renderLocal(id, false)
+    await openModel()
+    await page.waitForFunction(() => document.querySelector('[data-t3mp-rail="offline-provider"]')?.disabled === true)
+    await waitValue(speed, 'Ultrafast')
+    await queryBox.fill('astra')
+    await page.waitForFunction(() => {
+      const row = document.querySelector('.t3mp-row')
+      return row?.querySelector('.t3mp-badge')?.textContent === 'Unavailable'
+    })
+    const firstRow = panel.locator('.t3mp-row').first()
+    assert.match(await firstRow.innerText(), /offline-astra/)
+    assert.ok(await firstRow.evaluate(row => row.classList.contains('t3mp-row-disabled')))
+    const rows = panel.locator('.t3mp-row')
+    assert.equal(await rows.count(), 2, '9 the query returns both the unavailable and the available row')
+    assert.equal(await rows.nth(1).locator('.t3mp-badge').count(), 0)
+    assert.match(await rows.nth(1).innerText(), /codex\/gpt-6\.2-astra/)
+    assert.equal(await rows.nth(1).locator('[data-t3mp-row]').isDisabled(), false,
+      '9 the second row stays available for the same query')
+    await page.waitForTimeout(500)
+    await assertSearchSettleControls(searchSettleCurrent, '9 unavailable first result stays unpreselected')
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+    await queryBox.fill('codex/gpt-6.2-astra')
+    await waitSearchSettleControls(searchSettleTarget, '9 a later available first result settles')
+    assert.ok(await panel.locator('.t3mp-row').first().evaluate(row => row.classList.contains('t3mp-row-selected')))
+  })
+
+  await searchSettleCase('D1 a drag started inside the settle window keeps the current model', 'search-settle-d1', async id => {
+    await renderSearchSettle(id)
+    const before = posts().length
+    await watchSearchSettleTiming()
+    await queryBox.fill('astra')
+    const fast = controlRowFor('speed').locator('.t3mp-level').nth(1)
+    const box = await fast.boundingBox()
+    assert.ok(box, 'D1 the current model speed levels are visible')
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.waitForTimeout(520)
+    const during = await readSearchSettleControls()
+    await page.waitForTimeout(100)
+    await page.mouse.up()
+    await searchSettleFrame()
+    const after = await readSearchSettleControls()
+    const timing = await readSearchSettleTiming()
+    assert.ok(timing.inputs.length === 1 && timing.pointers.length >= 1, `D1 drag timing observed: ${JSON.stringify(timing)}`)
+    assert.ok(timing.pointers[0] - timing.inputs[0] < 300,
+      `D1 the drag starts inside the settle window: ${JSON.stringify(timing)}`)
+    for (const [label, state] of [['while held', during], ['after release', after]]) {
+      assert.equal(state.busy, false, `D1 ${label}: controls pending (${JSON.stringify(state)})`)
+      assert.equal(state.speed, 'Fast', `D1 ${label}: expected the dragged Sol value; got ${JSON.stringify(state)}`)
+      assert.equal(state.contextWindow, '872000 tokens', `D1 ${label}: expected Sol context window; got ${JSON.stringify(state)}`)
+    }
+    assert.equal(posts().length, before, 'D1 dragging before settle writes nothing')
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+    const write = page.waitForResponse(r => r.request().method() === 'POST'
+      && r.request().postDataJSON()?.sessionId === id && r.url().endsWith('/api/magpie-session-controls'))
+    await closePicker()
+    const response = await write
+    assert.equal(response.status(), 200)
+    assert.deepEqual(response.request().postDataJSON().changes, { speed: 'fast' })
+    assert.equal(response.request().postDataJSON().model, model)
+    assert.equal(posts().length, before + 1)
+    assert.equal(preferences.get(key(id)).speed, 'fast')
+    assert.deepEqual(await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id), [])
+  })
+
+  await searchSettleCase('D2 a control click completed inside the settle window is not overridden', 'search-settle-d2', async id => {
+    await renderSearchSettle(id)
+    const before = posts().length
+    await watchSearchSettleTiming()
+    await queryBox.fill('astra')
+    const box = await controlRowFor('speed').locator('.t3mp-level').nth(1).boundingBox()
+    assert.ok(box, 'D2 the current model speed levels are visible')
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    const timing = await readSearchSettleTiming()
+    assert.ok(timing.inputs.length === 1 && timing.pointers.length >= 1 && timing.pointerups.length >= 1,
+      `D2 click timing observed: ${JSON.stringify(timing)}`)
+    assert.ok(timing.pointers[0] - timing.inputs[0] < 300,
+      `D2 the pointerdown starts inside the settle window: ${JSON.stringify(timing)}`)
+    assert.ok(timing.pointerups[0] >= timing.pointers[0] && timing.pointerups[0] - timing.inputs[0] < 300,
+      `D2 the full click completes inside the settle window: ${JSON.stringify(timing)}`)
+    await waitSearchSettleControls({ speed: 'Fast', contextWindow: '872000 tokens' }, 'D2 the click applies the Sol speed')
+    await page.waitForTimeout(600)
+    await assertSearchSettleControls({ speed: 'Fast', contextWindow: '872000 tokens' },
+      'D2 no implicit preview overrides the completed click')
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+    assert.equal(posts().length, before)
+    const write = page.waitForResponse(r => r.request().method() === 'POST'
+      && r.request().postDataJSON()?.sessionId === id && r.url().endsWith('/api/magpie-session-controls'))
+    await closePicker()
+    const response = await write
+    assert.equal(response.status(), 200)
+    assert.deepEqual(response.request().postDataJSON().changes, { speed: 'fast' })
+    assert.equal(response.request().postDataJSON().model, model)
+    assert.equal(posts().length, before + 1)
+    assert.equal(preferences.get(key(id)).speed, 'fast')
+    assert.deepEqual(await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id), [])
+  })
+
+  await searchSettleCase('D3 an unmatched compositionstart does not disable previews after reopening', 'search-settle-d3', async id => {
+    await renderSearchSettle(id)
+    const before = posts().length
+    await queryBox.focus()
+    await queryBox.evaluate(node => { node.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' })) })
+    await closePicker()
+    await openModel()
+    await waitSearchSettleControls(searchSettleCurrent, 'D3 reopening shows the current model')
+    await queryBox.fill('astra')
+    await waitSearchSettleControls(searchSettleTarget, 'D3 plain input after reopening previews the first row')
+    assert.match(await panel.locator('.t3mp-row').first().innerText(), /codex\/gpt-6\.2-astra/)
+    assert.equal(posts().length, before)
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+  })
+
+  await searchSettleCase('D4 clicking the selected implicit value upgrades it to an explicit switch', 'search-settle-d4', async id => {
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, 'D4 implicit preview')
+    const before = posts().length
+    const standard = controlRowFor('speed').locator('.t3mp-level').nth(0)
+    assert.equal(await standard.textContent(), 'Standard')
+    assert.equal(await standard.getAttribute('aria-pressed'), 'true')
+    await standard.click()
+    await assertSearchSettleControls(searchSettleTarget, 'D4 clicking the selected value keeps the preview')
+    assert.equal(posts().length, before)
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+    await closePicker()
+    await searchSettleFrame()
+    assert.deepEqual(await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id),
+      [{ sessionId: id, provider, model: otherModel, reasoningEffort: 'medium' }],
+      'D4 the same-value click upgrades the implicit preview to explicit')
+    assert.equal(posts().length, before)
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    await searchSettleFrame()
+    assert.equal(posts().length, before)
+    assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+  })
+
+  await searchSettleCase('D4b a same-value click preserves existing explicit changes', 'search-settle-d4b', async id => {
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, 'D4b implicit preview')
+    const before = posts().length
+    const windowLevel = controlRowFor('contextWindow').locator('.t3mp-level').nth(1)
+    assert.equal(await windowLevel.textContent(), '500K')
+    await windowLevel.click()
+    await waitSearchSettleControls({ speed: 'Standard', contextWindow: '500000 tokens' }, 'D4b context window change')
+    assert.equal(await windowLevel.getAttribute('aria-pressed'), 'true')
+    await windowLevel.click()
+    await waitSearchSettleControls({ speed: 'Standard', contextWindow: '500000 tokens' }, 'D4b repeated same-value click')
+    assert.equal(posts().length, before)
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+    await closePicker()
+    await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+    assert.deepEqual(await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id),
+      [{ sessionId: id, provider, model: otherModel, reasoningEffort: 'medium' }])
+    assert.equal(posts().length, before)
+    const saved = page.waitForResponse(r => r.request().method() === 'POST'
+      && r.request().postDataJSON()?.sessionId === id && r.url().endsWith('/api/magpie-session-controls'))
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    const response = await saved
+    assert.equal(response.status(), 200)
+    assert.deepEqual(response.request().postDataJSON().changes, { contextWindow: 500000 })
+    assert.equal(posts().length, before + 1)
+    assert.equal(preferences.get(key(id, otherModel)).contextWindow, 500000)
+  })
+
+  await searchSettleCase('D5 Enter confirms the focused row instead of the implicit preview', 'search-settle-d5', async id => {
+    await setSearchSettleGroups(id, { firstRowNoReasoning: true })
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, 'D5 implicit preview on Astra One')
+    const rows = panel.locator('.t3mp-row')
+    assert.equal(await rows.count(), 2)
+    assert.equal(await rows.nth(0).locator('.t3mp-row-name').textContent(), 'Astra One')
+    assert.equal(await rows.nth(1).locator('.t3mp-row-name').textContent(), 'Astra Two')
+    assert.equal(await panel.locator('.t3mp-row-selected').count(), 1)
+    assert.equal(await panel.locator('.t3mp-row-selected .t3mp-row-name').textContent(), 'Astra One')
+    await rows.nth(0).locator('[data-t3mp-row]').focus()
+    assert.equal(await focusedSearchSettleRow(), 'Astra One')
+    let focused = await focusedSearchSettleRow()
+    for (let attempt = 0; attempt < 4 && focused !== 'Astra Two'; attempt += 1) {
+      await page.keyboard.press('Tab')
+      focused = await focusedSearchSettleRow()
+    }
+    assert.equal(focused, 'Astra Two', 'D5 Tab naturally moves focus to the second row')
+    assert.equal(await panel.locator('.t3mp-row-selected .t3mp-row-name').textContent(), 'Astra One',
+      'D5 the implicit preview stays on the first row while focus is on the second')
+    assert.equal(await panel.locator('.t3mp-row-active .t3mp-row-name').textContent(), 'Astra Two')
+    await waitSearchSettleControls(searchSettleTarget, 'D5 controls still preview Astra One')
+    const before = posts().length
+    await page.keyboard.press('Enter')
+    await panel.waitFor({ state: 'hidden' })
+    await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+    assert.deepEqual(await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id),
+      [{ sessionId: id, provider, model: 'focus-model', reasoningEffort: 'medium' }])
+    assert.equal(posts().length, before)
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    await searchSettleFrame()
+    assert.equal(posts().length, before)
+    assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+  })
+
+  const hoverSearchSettleSecondRow = async () => {
+    const box = await panel.locator('.t3mp-row').nth(1).boundingBox()
+    assert.ok(box, 'the second row is visible for the hover scenario')
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.move(3, 3)
+  }
+  const assertSearchSettleHoverEnter = async (id, mode, before, diagnostics) => {
+    const rows = panel.locator('.t3mp-row')
+    assert.equal(await rows.count(), 2)
+    assert.equal(await rows.nth(0).locator('.t3mp-row-name').textContent(), 'Astra One')
+    assert.equal(await rows.nth(1).locator('.t3mp-row-name').textContent(), 'Astra Two')
+    const state = await readSearchSettleRowState()
+    await page.keyboard.press('Enter')
+    await panel.waitFor({ state: 'hidden' })
+    await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+    const calls = await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id)
+    const detail = JSON.stringify({ state, calls, ...diagnostics })
+    assert.deepEqual(state.selected, ['Astra One'], `D6 ${mode} hover keeps the previewed row selected: ${detail}`)
+    assert.deepEqual(state.active, ['Astra One'], `D6 ${mode} hover keeps the previewed row active: ${detail}`)
+    assert.equal(state.focus, 'search', `D6 ${mode} hover keeps focus in the search box: ${detail}`)
+    assert.deepEqual(calls, [{ sessionId: id, provider, model: otherModel, reasoningEffort: 'medium' }],
+      `D6 ${mode} hover Enter commits the first row: ${detail}`)
+    assert.equal(posts().length, before)
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    await searchSettleFrame()
+    assert.equal(posts().length, before)
+    assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+    return state
+  }
+
+  await searchSettleCase('D6 early hover inside the settle window keeps the first row active and confirmed', 'search-settle-d6-early', async id => {
+    await setSearchSettleGroups(id)
+    await renderSearchSettle(id)
+    const before = posts().length
+    await watchSearchSettleTiming()
+    await watchSearchSettleInteraction()
+    await queryBox.fill('astra')
+    await hoverSearchSettleSecondRow()
+    await waitSearchSettleControls(searchSettleTarget, 'D6 early hover previews the first row')
+    const timing = await readSearchSettleTiming()
+    const hover = await readSearchSettleInteraction()
+    assert.ok(hover.input !== undefined && hover.secondRowHover !== undefined && hover.out !== undefined,
+      `D6 early hover timing observed: ${JSON.stringify(hover)}`)
+    assert.ok(hover.secondRowHover - hover.input < 300 && hover.out - hover.input < 300 && hover.secondRowHover <= hover.out,
+      `D6 early hover crosses the second row and leaves inside the settle window: ${JSON.stringify(hover)}`)
+    assert.ok(timing.pending !== undefined && hover.out < timing.pending,
+      `D6 early hover finishes before the settle preview fires: hover=${JSON.stringify(hover)} settle=${JSON.stringify(timing)}`)
+    await assertSearchSettleHoverEnter(id, 'early', before, { timing, hover })
+  })
+
+  await searchSettleCase('D6 late hover after the settle preview commits the first row', 'search-settle-d6-late', async id => {
+    await setSearchSettleGroups(id)
+    await renderSearchSettle(id)
+    const before = posts().length
+    await watchSearchSettleTiming()
+    await watchSearchSettleInteraction()
+    await queryBox.fill('astra')
+    await waitSearchSettleControls(searchSettleTarget, 'D6 late hover: preview is already established')
+    await hoverSearchSettleSecondRow()
+    await searchSettleFrame()
+    const timing = await readSearchSettleTiming()
+    const hover = await readSearchSettleInteraction()
+    assert.ok(hover.input !== undefined && hover.secondRowHover !== undefined && hover.out !== undefined,
+      `D6 late hover timing observed: ${JSON.stringify(hover)}`)
+    assert.ok(timing.pending !== undefined && hover.secondRowHover > timing.pending && hover.out > timing.pending,
+      `D6 late hover happens after the settle preview establishes the candidate: hover=${JSON.stringify(hover)} settle=${JSON.stringify(timing)}`)
+    await assertSearchSettleHoverEnter(id, 'late', before, { timing, hover })
+  })
+
+  await searchSettleCase('D6 focus on the second row survives the implicit preview firing', 'search-settle-d6-focus', async id => {
+    await setSearchSettleGroups(id, { firstRowNoReasoning: true })
+    await renderSearchSettle(id)
+    const before = posts().length
+    await watchSearchSettleTiming()
+    await watchSearchSettleInteraction()
+    await queryBox.fill('astra')
+    await panel.locator('.t3mp-row').first().locator('[data-t3mp-row]').focus()
+    await page.keyboard.press('Tab')
+    assert.equal(await focusedSearchSettleRow(), 'Astra Two', 'D6 focus guard: Tab moves focus to the second row')
+    await waitSearchSettleControls(searchSettleTarget, 'D6 focus guard: implicit preview fires while focus is on the second row')
+    const timing = await readSearchSettleTiming()
+    const interaction = await readSearchSettleInteraction()
+    assert.ok(interaction.input !== undefined && interaction.secondRowFocus !== undefined,
+      `D6 focus guard timing observed: ${JSON.stringify(interaction)}`)
+    assert.ok(interaction.secondRowFocus - interaction.input < 300 && timing.pending !== undefined
+      && interaction.secondRowFocus < timing.pending,
+    `D6 focus guard moves focus to the second row before the implicit preview fires: interaction=${JSON.stringify(interaction)} settle=${JSON.stringify(timing)}`)
+    const state = await readSearchSettleRowState()
+    await page.keyboard.press('Enter')
+    await panel.waitFor({ state: 'hidden' })
+    await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+    const calls = await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id)
+    const detail = JSON.stringify({ state, calls })
+    assert.deepEqual(state.selected, ['Astra One'], `D6 focus guard keeps the implicit preview on the first row: ${detail}`)
+    assert.deepEqual(state.active, ['Astra Two'],
+      `D6 focus guard keeps the active highlight on the focused row after the implicit preview fires: ${detail}`)
+    assert.equal(state.focus, 'Astra Two', `D6 focus guard keeps focus on the second row: ${detail}`)
+    assert.deepEqual(calls, [{ sessionId: id, provider, model: 'focus-model', reasoningEffort: 'medium' }],
+      `D6 focus guard Enter commits the focused second row: ${detail}`)
+    assert.equal(posts().length, before)
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    await searchSettleFrame()
+    assert.equal(posts().length, before)
+    assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+  })
+
+  await searchSettleCase('D6 arrow selection inside the settle window keeps the second row active', 'search-settle-d6-arrow', async id => {
+    await setSearchSettleGroups(id)
+    await renderSearchSettle(id)
+    const before = posts().length
+    await watchSearchSettleTiming()
+    await queryBox.fill('astra')
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(() => document.querySelector('.t3mp-row-selected .t3mp-row-name')?.textContent === 'Astra Two')
+    await waitSearchSettleControls(searchSettleTarget, 'D6 arrow guard previews the second row')
+    const timing = await readSearchSettleTiming()
+    assert.ok(timing.inputs.length === 1 && timing.arrows.length >= 1 && timing.arrows[0] - timing.inputs[0] < 300,
+      `D6 arrow guard starts the explicit gesture inside the settle window: ${JSON.stringify(timing)}`)
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false)
+    await page.waitForTimeout(600)
+    await assertSearchSettleControls(searchSettleTarget, 'D6 arrow guard keeps the second row controls')
+    const state = await readSearchSettleRowState()
+    assert.deepEqual(state, { selected: ['Astra Two'], active: ['Astra Two'], focus: 'search' },
+      'D6 arrow guard keeps the second row selected and active after the settle window')
+    assert.equal(posts().length, before)
+    await page.keyboard.press('Enter')
+    await panel.waitFor({ state: 'hidden' })
+    await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+    const calls = await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id)
+    assert.deepEqual(calls, [{ sessionId: id, provider, model: 'focus-model', reasoningEffort: 'medium' }],
+      `D6 arrow guard Enter commits the second row: ${JSON.stringify({ state, calls })}`)
+    assert.equal(posts().length, before)
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    await searchSettleFrame()
+    assert.equal(posts().length, before)
+    assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+  })
+
+  if (searchSettleFailures.length > 0) {
+    for (const failure of searchSettleFailures) {
+      console.log(`FAIL search settle ${failure.title}: ${failure.message}`)
+    }
+    assert.fail(`${searchSettleFailures.length} search settle case(s) failed (${searchSettlePassed} passed)`)
   }
 
   if (process.env.T3_TEST_MAGPIE_DIR) {

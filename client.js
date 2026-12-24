@@ -774,6 +774,7 @@ window.__ModuleLoader__.load({
     }
 
     const WINDOW_REFRESH_MS = 1000
+    const SEARCH_SETTLE_MS = 350
     const SESSION_INACTIVE = Symbol('session inactive')
     const SESSION_NOT_FOUND = Symbol('session not found')
     const inactiveSession = value => value === SESSION_INACTIVE || value === SESSION_NOT_FOUND
@@ -1609,7 +1610,7 @@ window.__ModuleLoader__.load({
         h('div', { ref: inner }, rows))
     }
 
-    function DiscreteControl({ field, label, options, value, disabled, pending, edit, t }) {
+    function DiscreteControl({ field, label, options, value, disabled, pending, engage, edit, t }) {
       const segmented = field !== 'effort'
       const slider = useRef(null)
       const stops = useRef(null)
@@ -1663,6 +1664,7 @@ window.__ModuleLoader__.load({
       const pointerHandlers = {
         onPointerDown(event) {
           if (unavailable || !event.isPrimary || event.button !== 0) return
+          engage?.()
           // Don't let the following mousedown take focus back from the range.
           event.preventDefault()
           event.currentTarget.setPointerCapture(event.pointerId)
@@ -1701,7 +1703,10 @@ window.__ModuleLoader__.load({
             type: 'range', min: 0, max: Math.max(0, levels.length - 1), step: 1, value: index,
             'aria-label': label, 'aria-valuetext': shown.ariaLabel ?? shown.label,
             'aria-disabled': unavailable || undefined, tabIndex: unavailable ? -1 : undefined,
-            onChange: event => choose(levels[event.currentTarget.valueAsNumber]),
+            onChange: event => {
+              if (!unavailable) engage?.()
+              choose(levels[event.currentTarget.valueAsNumber])
+            },
             onKeyDown(event) {
               if (!RANGE_KEYS.has(event.key)) return
               event.stopPropagation()
@@ -1732,6 +1737,7 @@ window.__ModuleLoader__.load({
             'data-target': !unavailable && hover === level.value ? true : undefined,
             onClick() {
               slider.current.focus({ preventScroll: true })
+              if (!unavailable) engage?.()
               choose(level)
             },
           }, !segmented && h('span', { className: 't3mp-tick' }),
@@ -2199,6 +2205,7 @@ window.__ModuleLoader__.load({
       const [menuPos, setMenuPos] = useState(null)
       const [menuReady, setMenuReady] = useState(false)
       const [toast, setToast] = useState(null)
+      const [composing, setComposing] = useState(false)
 
       const rootRef = useRef(null)
       const triggerRef = useRef(null)
@@ -2221,6 +2228,9 @@ window.__ModuleLoader__.load({
       const draftRef = useRef(null)
       const closeRef = useRef(null)
       const waitRef = useRef(null)
+      const searchManualRef = useRef(false)
+      const searchSettleRef = useRef(null)
+      const searchQueryRef = useRef(null)
       const [, redrawDraft] = useState(0)
 
       useSnapshot(controlOperations ?? EMPTY_CONTROLS)
@@ -2827,18 +2837,57 @@ window.__ModuleLoader__.load({
         describeModel(host, provider, model, controller.signal).then(value => finish(value), error => finish({}, error))
         return () => controller.abort()
       }, [host, scope, targetKey, generation])
-      useLayoutEffect(() => { setChoice(null); setDescription(null) }, [scope, currentKey, binding, generation, menu, open])
+      useLayoutEffect(() => { setChoice(null); setDescription(null); setComposing(false) },
+        [scope, currentKey, binding, generation, menu, open])
 
-      const preselect = (row, changes = {}) => {
+      // A pointer or keyboard gesture on a control claims the selection, so a
+      // pending search preview cannot replace the row under the pointer.
+      const engage = () => {
+        searchManualRef.current = true
+        if (staged?.implicit === true) setChoice({ ...staged, implicit: false })
+      }
+
+      const preselect = (row, changes = {}, source = {}) => {
         if (!row || row.unavailable || controlsBusy || locked || !available) return
-        setChoice({ scope, from: currentKey, generation, binding, key: row.key,
+        const implicit = source.implicit === true
+        if (!implicit) searchManualRef.current = true
+        else if (!rowRefs.current.includes(document.activeElement)) {
+          // An automatic preview proposes this row, so the highlight must name it too.
+          const index = visibleRows.indexOf(row)
+          if (index >= 0) setHighlight(index)
+          setKeyboard(true)
+        }
+        setChoice({ scope, from: currentKey, generation, binding, key: row.key, implicit,
           changes: { ...(row.key === staged?.key ? staged.changes : {}), ...changes } })
       }
+
+      // Stopping input for a moment previews the first result. The preview
+      // follows the filter without committing; any explicit gesture upgrades it.
+      const searchFirstKey = visibleRows[0]?.key ?? null
+      useLayoutEffect(() => {
+        searchSettleRef.current = { visibleRows, preselect, staged }
+      })
+      useEffect(() => {
+        if (searchQueryRef.current !== query) {
+          searchQueryRef.current = query
+          searchManualRef.current = false
+        }
+        if (!open || menu !== 'models' || !searching || composing) return
+        const timer = window.setTimeout(() => {
+          const latest = searchSettleRef.current
+          if (latest === null || searchManualRef.current) return
+          if (latest.staged !== null && latest.staged.implicit !== true) return
+          const row = latest.visibleRows[0]
+          if (!row || row.unavailable) return
+          latest.preselect(row, {}, { implicit: true })
+        }, SEARCH_SETTLE_MS)
+        return () => { window.clearTimeout(timer) }
+      }, [open, menu, query, searching, searchFirstKey, composing])
 
       // Apply only the final target. Wait for its model receipt before saving route-specific settings.
       useLayoutEffect(() => {
         confirmRef.current = explicit => {
-          const row = explicit ?? candidate
+          const row = explicit ?? (staged?.implicit === true ? undefined : candidate)
           if (!row) return saveDraft()
           const same = row.key === currentKey
           const changes = staged?.key === row.key ? staged.changes : {}
@@ -3094,7 +3143,8 @@ window.__ModuleLoader__.load({
         const search = active === searchRef.current
         if (event.key === 'Enter' && (search || rowIndex !== -1 || active?.hasAttribute('data-t3mp-control'))) {
           event.preventDefault()
-          const target = candidate ?? (rowIndex !== -1 ? visibleRows[rowIndex] : search && searching ? highlighted : undefined)
+          const focused = rowIndex !== -1 ? visibleRows[rowIndex] : search && searching ? highlighted : undefined
+          const target = staged?.implicit === true ? focused : candidate ?? focused
           if (target?.unavailable || (search && searching && !target)) return
           close(true, false, target)
           return
@@ -3307,7 +3357,14 @@ window.__ModuleLoader__.load({
             'aria-label': t('search.placeholder'),
             autoComplete: 'off',
             spellCheck: false,
-            onChange: (event) => { setChoice(null); setKeyboard(!!event.target.value); setQuery(event.target.value) },
+            onChange: (event) => {
+              setChoice(null)
+              setKeyboard(!!event.target.value)
+              searchManualRef.current = false
+              setQuery(event.target.value)
+            },
+            onCompositionStart: () => setComposing(true),
+            onCompositionEnd: () => setComposing(false),
             onKeyDown: onSearchKeyDown,
             onMouseDown: (event) => { event.stopPropagation() },
           }),
@@ -3385,10 +3442,15 @@ window.__ModuleLoader__.load({
           options: isListed ? choices : [{ value, label: switching ? t('effort.providerDefault') : effortLabel, selectable: false }, ...choices],
           value,
           disabled: reason !== undefined,
+          engage,
           edit: (value) => {
             const name = field === 'effort' ? 'reasoningEffort' : field
-            if (switching || draftMode || (field === 'effort' && (child || nativeRemoteEffort || staged?.changes.reasoningEffort))) preselect(candidate ?? currentRow, { [name]: value })
-            else edit(name, value)
+            if (switching || draftMode || (field === 'effort' && (child || nativeRemoteEffort || staged?.changes.reasoningEffort))) {
+              preselect(candidate ?? currentRow, { [name]: value })
+            } else {
+              engage()
+              edit(name, value)
+            }
           },
         })
       })
