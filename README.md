@@ -40,11 +40,11 @@ model directory. T3 Code is
   Clearing the field restores the previous filter.
 - **Favorites.** Hover the row and click the star. Stars are saved in `t3-model-picker.favorites` in the DSH Web profile. Browsers connected to that profile share the list. Each entry stores the model and provider IDs and the remote server ID, with `null` for the local Host.
 - **Browser favorites import.** Reload the upgraded DSH page from the browser and address where you saved favorites. T3 merges them into the profile when the plugin loads, then clears the browser copy after DSH confirms it. Legacy favorites were shared by all DSH pages on the same browser origin. If several deployments share an origin, open the intended destination first.
-- **Jump shortcuts.** `Cmd`+`1`…`9` on macOS, `Ctrl`+`1`…`9` elsewhere, select
+- **Jump shortcuts.** `Cmd`+`1`…`9` on macOS, `Ctrl`+`1`…`9` elsewhere, preselect
   the first nine rows of the visible list. Hold `Cmd` or `Ctrl` to reveal the
   shortcuts. The listener is live only while the model list is open.
 - **Toggle shortcut.** `Cmd`+`Shift`+`M` on macOS, `Ctrl`+`Shift`+`M`
-  elsewhere, opens the card when it is closed and closes it when it is open,
+  elsewhere, opens the card or cancels pending edits and closes it,
   from anywhere in the window including the composer editor. The trigger's
   tooltip carries the chord. On a locked session the chord is inert, as the
   trigger is. The shift leaves the bare `Cmd`+`M` text binding alone.
@@ -56,7 +56,7 @@ model directory. T3 Code is
 - **Preview reasoning effort.** With focus in search or on a model row, press `Tab` to raise effort or `Shift`+`Tab` to lower it. The slider follows the preview. You can do this on the first search result without pressing an arrow key. At a boundary Tab moves focus normally.
 - **Restoring local sessions.** If the agent is still starting, the picker retries twice. It also checks for missing settings when the session opens, the agent becomes available, or a run starts. If a refresh fails, the button keeps the last confirmed speed and context window for that session and model. A warning on the button means the settings could not be loaded. Open the picker and select **Retry** to check again.
 - **Choosing a value.** Click or tap a label, a segmented button, or the reasoning track. The track selects the nearest level. Drag across any control to preview a choice and release to select it. Use the arrow keys to step through the options on a focused control. When available, **Model default** resets reasoning effort.
-- **Save on close.** Press `Enter` or `Esc` in the model menu, click outside, or toggle the picker to confirm. The separate speed and window menus still cancel on `Esc`.
+- **Confirm or cancel.** Press `Enter` or click outside the menu to confirm. Press `Esc` to discard the proposed model and any unsaved changes to reasoning effort, speed and context window. This works for both mouse and keyboard selections.
 - **Switching models.** Only the final choice is applied. Hosts that expose draft controls can preview speed and context window before the switch. After the switch succeeds the picker checks the new model's available settings and saves only your edits. The composer waits for the operation before sending. If saving fails, DSH keeps the message draft and shows a notification.
 - **Edits during a run.** You can change reasoning effort for a native provider in a local or Zen Remote session. For Magpie models the host confirms which controls can change during a run. A model with reasoning levels can offer effort alone, even with no speed or context window configuration. Changes apply on the next model step. The current request and its retries keep their original settings. If editing is unavailable, the menu explains why.
 - **Reducing the window.** The composer shows the effective window while the context buttons keep your choice. If the host cannot apply a smaller window, DSH shows a notification with the retained window and keeps the other saved edits.

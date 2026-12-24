@@ -647,8 +647,14 @@ async function main() {
   await boundInput('effort', 0)
   check('bound edits stay local while the card is open', boundChanges.length === 0)
   await mac.press(MAC)
+  check('toggling the picker by keyboard cancels all edits', !mac.panels() && !boundChanges.length)
+  await mac.showMenu('models')
+  await boundInput('speed', 2)
+  await boundInput('contextWindow', 0)
+  await boundInput('effort', 0)
+  await mac.press({ key: 'Enter', code: 'Enter' }, boundSlider('effort'))
   const [saved] = boundChanges
-  check('closing still saves one revisioned batch for the exact bound session', boundChanges.length === 1
+  check('Enter saves one revisioned batch for the exact bound session', boundChanges.length === 1
     && saved?.sessionId === 'session-with-controls' && saved.provider === CURRENT.provider && saved.model === CURRENT.model
     && saved.expectedRevision === '1' && saved.changes.reasoningEffort === 'low'
     && saved.changes.speed === 'ultrafast' && saved.changes.contextWindow === 272000)
@@ -819,8 +825,15 @@ async function checkModelList() {
     await toggle()
     check('reopening applies the changed favorite order', order() === starred, order())
     const jump = await app.press({ ctrlKey: true, key: '9', code: 'Digit9' }, app.search())
-    check('Ctrl+9 selects the ninth visible model after ranking and keeps the model menu open', jump.defaultPrevented && selections.length === 1
-      && selections[0].provider === 'openai-codex' && selections[0].model === 'o-4' && app.panels() === 1)
+    check('Ctrl+9 only previews the ninth visible model', jump.defaultPrevented && !selections.length && app.panels() === 1)
+    await app.press({ key: 'Escape', code: 'Escape' }, app.search())
+    check('Escape cancels a numeric shortcut', !selections.length && !app.panels())
+    await toggle()
+    await app.press({ ctrlKey: true, key: '9', code: 'Digit9' }, app.search())
+    await app.press({ key: 'Enter', code: 'Enter' }, app.search())
+    check('Enter confirms the ninth model', selections.length === 1
+      && selections[0].provider === 'openai-codex' && selections[0].model === 'o-4' && !app.panels())
+    await toggle()
     for (const label of ['Native', 'Gateway']) {
       await app.renderDraft({ ...props, selection: selections.at(-1) })
       await app.click(named(label).querySelector('[data-t3mp-row]'))

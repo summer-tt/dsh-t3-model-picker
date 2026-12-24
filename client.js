@@ -2689,7 +2689,7 @@ window.__ModuleLoader__.load({
 
       /** Only a shortcut from this composer's editor should return to that editor. */
       const toggle = useCallback(() => {
-        if (openRef.current) return close(true)
+        if (openRef.current) return close(true, true)
         const editor = document.activeElement?.closest('[data-composer-input]')
         const session = editor && rootRef.current?.closest('[data-composer-card]')?.contains(editor)
           ? getSessionScope?.() : undefined
@@ -2924,7 +2924,7 @@ window.__ModuleLoader__.load({
           if (event.key === 'Escape') {
             event.preventDefault()
             event.stopPropagation()
-            close(true, menu !== 'models')
+            close(true, true)
             return
           }
           if (menu !== 'models') return
@@ -2943,8 +2943,9 @@ window.__ModuleLoader__.load({
           if (row === undefined || (row.unavailable && row.provider !== provider)) return
           event.preventDefault()
           event.stopPropagation()
-          confirmRef.current(row)
-          setChoice(null)
+          setKeyboard(true)
+          setHighlight(index)
+          preselect(row)
         }
         const resetKeys = () => setShowKeys(false)
         const onKeyUp = event => { if (event.key === 'Meta' || event.key === 'Control') resetKeys() }
@@ -2956,7 +2957,7 @@ window.__ModuleLoader__.load({
           window.removeEventListener('keyup', onKeyUp, true)
           window.removeEventListener('blur', resetKeys)
         }
-      }, [close, locked, busy, provider, open, visibleRows, menu, highlight, copy])
+      }, [close, locked, busy, provider, open, visibleRows, menu, highlight, copy, preselect])
 
       // Lend this seat to the document-wide toggle chord. The handle reads the
       // live DOM and the current props, so it is never stale between the

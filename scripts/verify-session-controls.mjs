@@ -563,8 +563,7 @@ try {
   assert.equal(await desktop.locator('[data-t3mp-control="effort"]').getAttribute('aria-valuetext'), 'high')
   await escape()
   assert.ok(await primary.evaluate(node => document.activeElement === node))
-  assert.equal(preferences.get(key('primary'))?.reasoningEffort, 'high')
-  calls.splice(0, calls.length)
+  assert.equal(preferences.has(key('primary')), false)
   for (const action of ['click', 'focus', 'replace']) {
     await primary.focus()
     await openShortcut()
@@ -1419,9 +1418,9 @@ try {
     await page.keyboard.press('Escape')
     await panel.waitFor({ state: 'hidden' })
     assert.ok(await page.locator('#outside').evaluate(node => document.activeElement === node))
-    await waitValue(speed, 'Standard')
+    await waitValue(speed, 'Ultrafast')
     await closePicker()
-    assert.equal(preferences.get(targetAddress).speed, 'standard')
+    assert.equal(preferences.get(targetAddress).speed, 'ultrafast')
 
     await pick(model)
     await waitSelect(2)
@@ -1748,7 +1747,7 @@ try {
   await checkSegments()
   await page.keyboard.press('Escape')
   await panel.waitFor({ state: 'hidden' })
-  waitPosts(writesBefore + 1)
+  waitPosts(writesBefore)
   // With only two speeds, the button group still spans the same column.
   getOverride = address => {
     const value = readControls(address)
@@ -1770,7 +1769,7 @@ try {
   await waitValue(speed, '标准')
   await page.keyboard.press('Escape')
   await panel.waitFor({ state: 'hidden' })
-  waitPosts(writesBefore + 2)
+  waitPosts(writesBefore)
   // Fixed Host values still identify the effective budget and tier on the trigger.
   getOverride = address => {
     const value = readControls(address)
@@ -1801,7 +1800,7 @@ try {
   await waitValue(windowSize, '1000000 tokens')
   await page.keyboard.press('Escape')
   await panel.waitFor({ state: 'hidden' })
-  waitPosts(writesBefore + 3)
+  waitPosts(writesBefore)
   await page.setViewportSize({ width: 500, height: 600 })
   getOverride = undefined
   efforts = previousEfforts
@@ -1858,8 +1857,8 @@ try {
   assert.equal(posts().length, countBeforeSwitch)
   await closePicker()
 
-  for (const mode of ['keyboard', 'mouse']) {
-    const id = `preselect-${mode}`
+  for (const [mode, action] of [['keyboard', 'Escape'], ['mouse', 'Escape'], ['keyboard', 'Enter'], ['mouse', 'outside']]) {
+    const id = `preselect-${mode}-${action}`
     await renderLocal(id, false)
     await page.addStyleTag({ content: ':root { --dsw-alias-interactive-bg-hover: rgb(225, 225, 225) }' })
     await openModel()
@@ -1888,9 +1887,19 @@ try {
     await choose(effort, 'End')
     assert.equal(posts().length, before)
     assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(x => x.sessionId === id), id), false)
-    if (mode === 'keyboard') await page.keyboard.press('Escape')
-    else await closePicker()
+    if (action === 'outside') await closePicker()
+    else await page.keyboard.press(action)
     await panel.waitFor({ state: 'hidden' })
+    if (action === 'Escape') {
+      await openModel()
+      assert.ok(await checked.evaluate(node => node.closest('.t3mp-row').classList.contains('t3mp-row-selected')))
+      await waitValue(speed, 'Fast')
+      await waitValue(windowSize, '500000 tokens')
+      await closePicker()
+      assert.equal(posts().length, before)
+      assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(x => x.sessionId === id), id), false)
+      continue
+    }
     await page.waitForFunction(id => window.fixture.selectCalls.at(-1)?.sessionId === id, id)
     assert.equal(posts().length, before, 'do not write until the target switch succeeds')
     const saved = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/api/magpie-session-controls'))
