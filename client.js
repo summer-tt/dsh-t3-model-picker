@@ -2978,12 +2978,14 @@ window.__ModuleLoader__.load({
 
       // A highlighted search result may have a completely different effort ladder.
       // Keep Tab changes out of the current model's settings until confirmation.
-      const preview = effortPreview?.key === highlighted?.key ? effortPreview : null
+      const preview = menu === 'models' && effortPreview?.key === highlighted?.key ? effortPreview : null
+      const previewOther = preview !== null && preview.key !== currentRow?.key
       const onPanelKeyDown = (event) => {
         if (menu !== 'models' || event.nativeEvent.isComposing) return
         const active = document.activeElement
         if (event.key === 'Tab' || (event.key === 'Enter' && preview)) {
-          const index = active === searchRef.current ? highlight : rowRefs.current.indexOf(active)
+          const confirmSlider = event.key === 'Enter' && active?.dataset.t3mpControl === 'effort'
+          const index = active === searchRef.current || confirmSlider ? highlight : rowRefs.current.indexOf(active)
           const target = visibleRows[index]
           if (event.key === 'Enter' && target !== highlighted) return
           if (!target || target.unavailable || locked || !available || controlsBusy || teamPending
@@ -3011,7 +3013,7 @@ window.__ModuleLoader__.load({
           event.preventDefault()
           setKeyboard(true)
           setHighlight(index)
-          setEffortPreview({ key: target.key, value: next.id, label: next.name ?? next.id })
+          setEffortPreview({ key: target.key, value: next.id })
           return
         }
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -3122,7 +3124,6 @@ window.__ModuleLoader__.load({
               h('span', { className: 't3mp-row-id', title: modelId }, modelId),
               h('span', { className: 't3mp-row-name', title: row.model.name }, row.model.name),
             ),
-            preview?.key === row.key && h('span', { className: 't3mp-badge t3mp-effort-preview', 'aria-live': 'polite' }, preview.label),
             row.unavailable ? h('span', { className: 't3mp-badge' }, t('badge.unavailable')) : null,
             label !== undefined && h('kbd', { className: 't3mp-kbd', title: t('shortcut.aria', { label }) }, label),
           ),
@@ -3233,14 +3234,20 @@ window.__ModuleLoader__.load({
         ))
       }
 
+      // A preview for a search result uses that model's stops, never the active session's route.
+      const sliderOptions = previewOther ? {
+        ...options,
+        effort: highlighted.model.reasoning?.efforts?.filter(level => validEffort(level.id))
+          .map(level => ({ value: level.id, label: level.name ?? level.id })) ?? [],
+      } : options
       const controlValues = {
-        effort: menuBatch ? editedValues.reasoningEffort : editedValues.reasoningEffort ?? reasoning?.defaultEffort ?? null,
+        effort: preview?.value ?? (menuBatch ? editedValues.reasoningEffort : editedValues.reasoningEffort ?? reasoning?.defaultEffort ?? null),
         speed: editedValues.speed,
         contextWindow: editedValues.contextWindow,
       }
       const modelsOpen = menu === 'models'
       const keepControls = (nativeRemoteEffort || child) && pendingTarget?.provider === provider && pendingTarget?.model === model
-      const visibleControls = Object.entries(options).filter(([field, choices]) => {
+      const visibleControls = Object.entries(sliderOptions).filter(([field, choices]) => {
         if (choices.length <= (field === 'effort' ? 0 : 1)) return false
         return modelsOpen || field === menu
       })
@@ -3249,7 +3256,9 @@ window.__ModuleLoader__.load({
         const useNativeEffort = field === 'effort' && (draftMode || nativeRemoteEffort || child)
         const value = controlValues[field]
         const isListed = choices.some(choice => choice.value === value)
-        const reason = disabledReason(field) ?? (isListed && choices.length === 1 ? 'status.singleEffort' : undefined)
+        const reason = field === 'effort' && previewOther
+          ? (controlsBusy || locked || teamPending || highlighted.unavailable ? 'status.controlsUnavailable' : undefined)
+          : disabledReason(field) ?? (isListed && choices.length === 1 ? 'status.singleEffort' : undefined)
         if (reason) reasons.add(reason)
         return h(DiscreteControl, {
           key: `${sessionId}\u0000${provider}\u0000${model}\u0000${field}`,
@@ -3259,6 +3268,10 @@ window.__ModuleLoader__.load({
           value,
           disabled: reason !== undefined,
           edit: (value) => {
+            if (field === 'effort' && preview) {
+              setEffortPreview({ key: preview.key, value })
+              return
+            }
             if (useNativeEffort) {
               const selection = { provider, model, ...(value === null ? {} : { reasoningEffort: value }) }
               if (draftMode) applySelection(selection)

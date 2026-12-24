@@ -619,13 +619,13 @@ async function main() {
     await changeSlider(mac, boundSlider(field), index)
   }
   const tab = await mac.press({ key: 'Tab' }, mac.search())
-  check('Tab previews higher effort without committing a slider change', tab.defaultPrevented
-    && mac.window.document.querySelector('.t3mp-effort-preview')?.textContent === 'High'
-    && boundSlider('effort')?.getAttribute('aria-valuetext') === 'Medium')
+  check('Tab previews higher effort on the slider only', tab.defaultPrevented
+    && !mac.window.document.querySelector('.t3mp-row-active .t3mp-badge')
+    && boundSlider('effort')?.getAttribute('aria-valuetext') === 'High' && boundChanges.length === 0)
   await mac.showMenu('models')
   const backTab = await mac.press({ key: 'Tab', shiftKey: true }, mac.search())
   check('reverse Tab lowers the preview and leaves dock controls available', backTab.defaultPrevented
-    && mac.window.document.querySelector('.t3mp-effort-preview')?.textContent === 'Medium'
+    && !mac.window.document.querySelector('.t3mp-row-active .t3mp-badge')
     && boundSlider('effort')?.getAttribute('aria-valuetext') === 'Medium'
     && mac.controlTrigger('speed') && mac.controlTrigger('contextWindow'))
   await mac.showMenu('speed')
