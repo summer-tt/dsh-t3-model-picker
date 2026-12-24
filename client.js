@@ -3886,7 +3886,7 @@ window.__ModuleLoader__.load({
   position: absolute; inset: 0 0 auto; height: 26px; z-index: 1;
 }
 .t3mp-track::before, .t3mp-track::after {
-  content: ''; position: absolute; left: var(--t3mp-rail-start); top: 13px; height: 2px; border-radius: 999px;
+  content: ''; position: absolute; left: var(--t3mp-rail-start); top: calc(50% - 1px); height: 2px; border-radius: 999px;
 }
 .t3mp-track::before {
   width: var(--t3mp-rail-span); background: color-mix(in srgb, var(--dsw-alias-label-primary) 16%, var(--dsw-alias-bg-layer-2));
@@ -3894,7 +3894,7 @@ window.__ModuleLoader__.load({
 .t3mp-track::after { width: var(--t3mp-progress); background: var(--t3mp-selected); }
 .t3mp-track:active { cursor: grabbing; }
 .t3mp-thumb {
-  position: absolute; top: 13px; left: calc(var(--t3mp-progress) + var(--t3mp-inset));
+  position: absolute; top: 50%; left: calc(var(--t3mp-progress) + var(--t3mp-inset));
   width: 12px; height: 12px; border-radius: 50%; corner-shape: round;
   transform: translate(-50%, -50%); background: var(--t3mp-selected); pointer-events: none;
 }
@@ -3928,7 +3928,7 @@ window.__ModuleLoader__.load({
 .t3mp-segmented .t3mp-level[aria-pressed="true"] {
   color: var(--dsw-alias-bg-layer-2); font-weight: 550;
 }
-@keyframes t3mp-level-in { from { opacity: 0; transform: translateY(2px); } }
+@keyframes t3mp-level-in { from { opacity: 0; translate: 0 2px; } }
 @keyframes t3mp-wait { from { opacity: 0; } to { opacity: .7; } }
 @media (prefers-reduced-motion: no-preference) {
   .t3mp-settings { --move: 160ms cubic-bezier(.2,.75,.25,1); }
@@ -3937,7 +3937,7 @@ window.__ModuleLoader__.load({
   .t3mp-settings .t3mp-scale:not([data-dragging]) .t3mp-track::after { transition: width var(--move); }
   .t3mp-settings .t3mp-segmented .t3mp-scale:not([data-dragging]) .t3mp-levels::before,
   .t3mp-settings .t3mp-effort .t3mp-level { transition: left var(--move), width var(--move); }
-  .t3mp-settings .t3mp-level { animation: t3mp-level-in 135ms ease-out; }
+  .t3mp-settings .t3mp-level-text { animation: t3mp-level-in 135ms ease-out; }
   .t3mp-settings .t3mp-level-text { transition: color 100ms ease; }
   .t3mp-row { transition: background-color 100ms ease; }
 }

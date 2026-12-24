@@ -845,6 +845,38 @@ try {
   assert.equal(effortRail.after.content, '""')
   assert.ok(Number.parseFloat(effortRail.after.width) >= 0)
   assert.equal(effortRail.after.height, '2px')
+  const checkEffortAlignment = async (row = '.t3mp-effort') => {
+    const offsets = await panel.locator(`${row} .t3mp-scale`).evaluate(scale => {
+      const track = scale.querySelector('.t3mp-track')
+      const box = track.getBoundingClientRect()
+      const axis = box.top + box.height / 2
+      const rails = ['::before', '::after'].map(part => {
+        const style = getComputedStyle(track, part)
+        return box.top + parseFloat(style.top) + parseFloat(style.height) / 2 - axis
+      })
+      return [...rails, ...Array.from(scale.querySelectorAll('.t3mp-thumb, .t3mp-tick'), dot => {
+        const rect = dot.getBoundingClientRect()
+        return rect.top + rect.height / 2 - axis
+      })]
+    })
+    assert.ok(offsets.length >= 5 && offsets.every(offset => Math.abs(offset) < 0.1), JSON.stringify(offsets))
+  }
+  await checkEffortAlignment()
+  // Sample the actual entrance animation halfway even on a slow test runner.
+  await panel.locator('.t3mp-effort').evaluate(row => {
+    const copy = row.cloneNode(true)
+    copy.setAttribute('data-alignment-probe', '')
+    copy.style.position = 'absolute'
+    copy.style.width = `${row.offsetWidth}px`
+    row.after(copy)
+    for (const animation of copy.getAnimations({ subtree: true })) {
+      if (animation.animationName !== 't3mp-level-in') continue
+      animation.pause()
+      animation.currentTime = animation.effect.getTiming().duration / 2
+    }
+  })
+  await checkEffortAlignment('[data-alignment-probe]')
+  await panel.locator('[data-alignment-probe]').evaluate(copy => copy.remove())
   assert.equal(await page.locator('.t3mp-root .t3mp-control-trigger').count(), 0)
   assert.ok(await panel.getByRole('switch', { name: 'Agent Teams' }).isVisible())
   const teamHelp = await team.evaluate(node => ({
@@ -1711,6 +1743,7 @@ try {
    assert.equal(await page.locator('.t3mp-model-default').count(), 0)
   await page.setViewportSize({ width: 320, height: 500 })
   await page.waitForFunction(() => document.querySelector('.t3mp-panel').offsetWidth <= 296)
+  await checkEffortAlignment()
   assert.ok(await row.evaluate(node => node.scrollWidth <= node.clientWidth))
   await checkSegments()
   await page.keyboard.press('Escape')
