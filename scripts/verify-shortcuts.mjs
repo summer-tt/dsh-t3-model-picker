@@ -162,6 +162,7 @@ async function boot({ platform, handleHostRequest, handleControlsRequest, connec
   const previousFetch = globalThis.fetch
   const apiCalls = []
   globalThis.fetch = async (url, request) => {
+    if (String(url).endsWith('/_dsh/zen-remote/new-conversation')) return Response.json({ ok: true, value: {} })
     apiCalls.push({ url: String(url), method: request.method })
     if (String(url) === '/_dsh/zen-remote/client/session-host') {
       const body = JSON.parse(request.body)
@@ -619,13 +620,13 @@ async function main() {
     await changeSlider(mac, boundSlider(field), index)
   }
   const tab = await mac.press({ key: 'Tab' }, mac.search())
-  check('Tab previews higher effort without committing a slider change', tab.defaultPrevented
-    && mac.window.document.querySelector('.t3mp-effort-preview')?.textContent === 'High'
-    && boundSlider('effort')?.getAttribute('aria-valuetext') === 'Medium')
+  check('Tab previews higher effort on the slider only', tab.defaultPrevented
+    && !mac.window.document.querySelector('.t3mp-row-active .t3mp-badge')
+    && boundSlider('effort')?.getAttribute('aria-valuetext') === 'High' && boundChanges.length === 0)
   await mac.showMenu('models')
   const backTab = await mac.press({ key: 'Tab', shiftKey: true }, mac.search())
   check('reverse Tab lowers the preview and leaves dock controls available', backTab.defaultPrevented
-    && mac.window.document.querySelector('.t3mp-effort-preview')?.textContent === 'Medium'
+    && !mac.window.document.querySelector('.t3mp-row-active .t3mp-badge')
     && boundSlider('effort')?.getAttribute('aria-valuetext') === 'Medium'
     && mac.controlTrigger('speed') && mac.controlTrigger('contextWindow'))
   await mac.showMenu('speed')
@@ -823,6 +824,8 @@ async function checkModelList() {
     for (const label of ['Native', 'Gateway']) {
       await app.renderDraft({ ...props, selection: selections.at(-1) })
       await app.click(named(label).querySelector('[data-t3mp-row]'))
+      await toggle()
+      await toggle()
     }
     const selected = { ...props, selection: selections.at(-1) }
     await app.renderDraft(selected)
@@ -926,7 +929,11 @@ async function checkSessionRouting() {
   const query = selector => app.window.document.querySelector(selector)
   const row = name => [...app.window.document.querySelectorAll('.t3mp-row')].find(node =>
     node.querySelector('.t3mp-row-name')?.textContent === name)
-  const pick = name => app.click(row(name).querySelector('[data-t3mp-row]'))
+  const pick = async name => {
+    await app.click(row(name).querySelector('[data-t3mp-row]'))
+    await app.clickOutside()
+    await app.showMenu('models')
+  }
   const open = async (sessionId, props = {}) => {
     await app.render(1, { sessionId, composerId: 'composer', ...props })
     await app.act(async () => {
@@ -954,6 +961,7 @@ async function checkSessionRouting() {
     const effort = () => query('[data-t3mp-control="effort"]')
     await app.showMenu('effort')
     await changeSlider(app, effort(), 0)
+    await app.clickOutside()
     check('local child effort uses the child directory even on a batch-capable provider',
       localCalls.at(-1)?.id === 'child' && localCalls.at(-1).selection.reasoningEffort === 'low'
        && query('.t3mp-trigger-label')?.textContent.endsWith(':low') && controlWrites.length === 0)
@@ -968,6 +976,7 @@ async function checkSessionRouting() {
     await open(remoteId, { ...runningChild, useProjection: () => projection })
     await app.showMenu('effort')
     await changeSlider(app, effort(), 0)
+    await app.clickOutside()
     check('remote child effort uses selectModelByUser with no Magpie selection write',
       childCalls[0]?.request.reasoningEffort === 'low' && controlWrites.length === 0
        && query('.t3mp-trigger-label')?.textContent.endsWith(':low'))
@@ -1000,6 +1009,8 @@ async function checkSessionRouting() {
     check('an inactive running child cannot change effort', effort()?.getAttribute('aria-disabled') === 'true' && localCalls.length === 3)
     await app.render(1, { sessionId: coldId, composerId: 'composer' })
     await changeSlider(app, effort(), 0)
+    await app.clickOutside()
+    await app.showMenu('models')
     check('an idle inactive child changes effort through its own directory', localCalls.length === 4
       && localCalls.at(-1).id === coldId && localCalls.at(-1).selection.reasoningEffort === 'low' && !controlWrites.length)
     const localCount = localCalls.length
@@ -1019,6 +1030,8 @@ async function checkSessionRouting() {
     controlsError = inactive
     await app.emit('llm/models-updated')
     await changeSlider(app, effort(), 2)
+    await app.clickOutside()
+    await app.showMenu('models')
     check('a remote idle inactive child uses the subagent RPC', childCalls.length === 4
       && childCalls.at(-1).request.childSessionId === remoteId && childCalls.at(-1).request.reasoningEffort === 'high'
       && !controlWrites.length)
@@ -1044,6 +1057,8 @@ async function checkSessionRouting() {
       native = true
       await app.emit('llm/models-updated')
       await changeSlider(app, effort(), id === coldId ? 2 : 0)
+      await app.clickOutside()
+      await app.showMenu('models')
       check(`${id} native route still permits child selection`, localCalls.length + childCalls.length === before + 1 && !controlWrites.length)
     }
   } finally {
@@ -1113,6 +1128,8 @@ async function checkRunningEfforts() {
     view({})
     await open(remote)
     await changeSlider(app, effort(), 0)
+    await app.clickOutside()
+    await app.showMenu('models')
     const [selected] = remoteCalls()
     check('running Zen effort uses the original provider and remote session-local RPC', selected?.operation === 'selectSessionModel'
       && selected.provider === 'deepseek' && selected.model === CURRENT.model && selected.reasoningEffort === 'low'
@@ -1300,7 +1317,11 @@ async function checkHostScopedPickers() {
   const query = selector => app.window.document.querySelector(selector)
   const row = model => [...app.window.document.querySelectorAll('.t3mp-row')].find(node =>
     node.querySelector('.t3mp-row-name')?.textContent === model)
-  const pick = model => app.click(row(model).querySelector('[data-t3mp-row]'))
+  const pick = async model => {
+    await app.click(row(model).querySelector('[data-t3mp-row]'))
+    await app.clickOutside()
+    await app.showMenu('models')
+  }
   const trigger = () => displayModelId(app.triggers()[0].querySelector('.t3mp-trigger-label')?.textContent)
   const projection = createStore({ next: null, lastUsed: null })
   const props = {
@@ -1362,13 +1383,14 @@ async function checkHostScopedPickers() {
       Object.getOwnPropertyDescriptor(app.window.HTMLInputElement.prototype, 'value').set.call(effort, '0')
       effort.dispatchEvent(new app.window.Event('input', { bubbles: true }))
     })
-    check('a remote reasoning change uses the original provider and keeps keyboard focus while saving',
-      matches('selectSessionModel', { provider: first.provider, model: first.model, reasoningEffort: 'low' })
-        && app.window.document.activeElement === effort && effort.getAttribute('aria-disabled') === 'true')
+    check('remote effort waits for confirmation', app.window.document.activeElement === effort
+      && !matches('selectSessionModel', { provider: first.provider, model: first.model, reasoningEffort: 'low' }))
+    await app.clickOutside()
+    check('remote effort confirms on outside click', !app.panels()
+      && matches('selectSessionModel', { provider: first.provider, model: first.model, reasoningEffort: 'low' }))
     await app.act(() => { blockSelect.resolve() })
     blockSelect = undefined
-    check('the remote slider retains focus and becomes editable after confirmation',
-      app.window.document.activeElement === effort && effort.getAttribute('aria-disabled') === null)
+    await app.showMenu('models')
     await app.act(() => projection.setSnapshot({ next: { ...first, provider: 'zr~8765dcba~deepseek' } }))
     check('another Host’s projected provider is ignored', trigger() === 'Select model')
     check('a remote Session never uses the local directory or Magpie API',
@@ -1394,7 +1416,8 @@ async function checkHostScopedPickers() {
     const stars = []
     const draft = { hostId, catalog: { ...catalog, default: first }, selection: null, openerRef, onSelect: value => choices.push(value),
       favorites: [], setFavorite: value => stars.push(value) }
-    const beforeDraft = app.apiCalls.length
+    const boundCalls = () => app.apiCalls.filter(call => !call.url.includes('zen-remote/new-conversation')).length
+    const beforeDraft = boundCalls()
     await app.renderDraft({ ...draft, catalog: null })
     await app.act(async () => { openerRef.current() })
     await app.renderDraft(draft)
@@ -1409,7 +1432,7 @@ async function checkHostScopedPickers() {
     await pick('DeepSeek Chat')
     check('DraftPicker returns the raw model choice and keeps the shared card open',
       choices[0]?.provider === 'deepseek' && choices[0]?.model === next.model && app.panels() === 1
-        && app.apiCalls.length === beforeDraft)
+        && boundCalls() === beforeDraft)
     await app.renderDraft({ ...draft, selection: { ...first, reasoningEffort: 'high' } })
     await app.act(async () => { openerRef.current() })
     await pick('DeepSeek Reasoner')
@@ -1418,7 +1441,7 @@ async function checkHostScopedPickers() {
     const slider = field => query(`[data-t3mp-control="${field}"]`)
     const sliderValue = field => slider(field)?.getAttribute('aria-valuetext')
     const controlEdits = []
-    const beforeControls = [app.apiCalls.length, app.directoryCalls.length, app.sends.length]
+    const beforeControls = [boundCalls(), app.directoryCalls.length, app.sends.length]
     const withControls = {
       ...draft,
       modelControls: {
@@ -1453,7 +1476,9 @@ async function checkHostScopedPickers() {
     await setSlider('speed', 2)
     await setSlider('contextWindow', 0)
     await setSlider('effort', 0)
-    check('draft controls send typed intents immediately and keep the card open', app.panels() === 1
+    check('draft controls wait for confirmation', app.panels() === 1 && !controlEdits.length)
+    await app.clickOutside()
+    check('draft controls confirm together', app.panels() === 0
       && JSON.stringify(controlEdits) === JSON.stringify([['speed', 'ultrafast'], ['contextWindow', 272000]])
       && choices.at(-1)?.reasoningEffort === 'low' && choices.at(-1)?.model === first.model)
     await app.renderDraft({ ...withControls, selection: choices.at(-1),
@@ -1512,7 +1537,7 @@ async function checkHostScopedPickers() {
       trigger() === 'deepseek-chat' && query('[data-t3mp-control]') === null
       && query('.t3mp-control-trigger, [data-t3mp-speed], [data-t3mp-window], .t3mp-trigger-effort') === null)
     check('draft edits and model changes make no bound API, directory, or prompt calls',
-      controlEdits.length === 2 && [app.apiCalls.length, app.directoryCalls.length, app.sends.length]
+      controlEdits.length === 2 && [boundCalls(), app.directoryCalls.length, app.sends.length]
         .every((count, index) => count === beforeControls[index]))
     await app.renderDraft({ ...draft, hostId: '8765dcba', catalog: null })
     check('changing Host discards the previously open draft card', app.panels() === 0 && trigger() === 'Loading models…')

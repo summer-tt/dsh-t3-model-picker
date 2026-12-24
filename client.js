@@ -851,6 +851,22 @@ window.__ModuleLoader__.load({
       return { sessionId, provider, model }
     }
 
+    // The session endpoint rejects inactive models. Ask Zen for read-only draft capabilities instead.
+    async function describeModel(hostId, provider, model, signal) {
+      const response = await fetch(new URL('/_dsh/zen-remote/new-conversation', document.baseURI), {
+        method: 'POST', headers: { 'content-type': 'application/json' }, mode: 'same-origin', redirect: 'error',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+        body: JSON.stringify({ hostId, modelControls: { provider, model } }),
+      })
+      if (response.status === 404 || response.status === 405) return {}
+      const payload = await response.json()
+      if (!response.ok || payload?.ok !== true || !record(payload.value)
+        || (payload.value.efforts !== undefined && !validOptions(payload.value.efforts, validEffort))) {
+        throw new Error('invalid-session-controls')
+      }
+      return payload.value
+    }
+
     async function requestSessionControls(address, signal, change, base) {
       const remote = address.sessionId.startsWith('zr~')
       const path = remote ? '_dsh/zen-remote/model-controls' : 'api/magpie-session-controls'
@@ -1453,7 +1469,21 @@ window.__ModuleLoader__.load({
           publish()
         },
         modelTarget: binding => sessions.get(binding)?.switch?.target,
-        switchModel(binding, directory, selection, select, isCurrent) {
+        async saveSwitchedControls(binding, address, changes, isCurrent, running) {
+          const entry = route(binding, address)
+          if (!entry || !isCurrent() || entry.pending.length || entry.unknown) throw new Error('stale-session-controls')
+          const { session } = entry
+          const base = await requestSessionControls(address, session.signal)
+          if (!isCurrent() || entry.pending.length || entry.unknown || !record(base) || (running && !base.runningEdits)
+            || Object.entries(changes).some(([field, value]) => !base[field]?.options.includes(value))) {
+            throw new Error('stale-session-controls')
+          }
+          entry.reading = undefined
+          confirm(entry, base, captureDisplay(entry))
+          this.commit(entry, changes, base, undefined, undefined, isCurrent)
+          await waitForControls(session, address, true)
+        },
+        switchModel(binding, directory, selection, select, isCurrent, afterSwitch) {
           const session = sessionFor(binding)
           if (session.switch) return
           const { current } = directory.getSnapshot()
@@ -1472,6 +1502,7 @@ window.__ModuleLoader__.load({
                 if (result?.ok !== true) throw result?.error ?? new Error('Model selection unavailable')
                 await waitForModel(directory, selection, session.signal,
                   current?.provider === selection.provider && current?.model === selection.model)
+                await afterSwitch?.()
               } catch (error) {
                 if (!session.signal.aborted) reportModelFailure(error)
                 throw error
@@ -1544,7 +1575,41 @@ window.__ModuleLoader__.load({
       return placement === 'menu' ? h(React.Fragment, null, slot, label) : h(React.Fragment, null, label, slot)
     }
 
-    function DiscreteControl({ field, label, options, value, disabled, edit, t }) {
+    // Keep the settings footprint while the Host describes the next model. Animate
+    // from the current height even when the user arrows through several results.
+    function ModelSettings({ pending, children }) {
+      const box = useRef(null)
+      const inner = useRef(null)
+      const motion = useRef(null)
+      const previous = useRef(null)
+      const settled = useRef([])
+      useLayoutEffect(() => {
+        if (!pending) settled.current = children
+        const node = box.current
+        const height = inner.current.offsetHeight
+        const from = motion.current?.playState === 'running' ? node.offsetHeight : previous.current
+        if (pending && previous.current != null) {
+          node.style.minHeight = `${previous.current}px`
+          return
+        }
+        node.style.minHeight = ''
+        if (previous.current === height) return
+        previous.current = height
+        motion.current?.cancel()
+        if (from == null || !node.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+        motion.current = node.animate([{ height: `${from}px` }, { height: `${height}px` }],
+          { duration: 170, easing: 'cubic-bezier(.2,.75,.25,1)' })
+      })
+      const rows = pending ? [
+        ...children,
+        ...settled.current.filter(row => row.props.field !== 'effort').map(row =>
+          React.cloneElement(row, { disabled: true, pending: true })),
+      ] : children
+      return h('div', { ref: box, className: 't3mp-settings', 'aria-busy': pending || undefined },
+        h('div', { ref: inner }, rows))
+    }
+
+    function DiscreteControl({ field, label, options, value, disabled, pending, edit, t }) {
       const segmented = field !== 'effort'
       const slider = useRef(null)
       const stops = useRef(null)
@@ -1623,13 +1688,14 @@ window.__ModuleLoader__.load({
 
       return h('div', {
         className: `t3mp-control-row ${segmented ? 't3mp-segmented' : 't3mp-effort'}`,
+        inert: pending || undefined,
         'aria-disabled': unavailable || undefined,
       },
         h('div', { className: 't3mp-control-heading' },
           label,
           shown.selectable === false && h('span', { className: 't3mp-control-current' }, shown.label),
         ),
-        count > 0 && h('div', { className: 't3mp-scale', ...pointerHandlers },
+        count > 0 && h('div', { className: 't3mp-scale', 'data-dragging': drag ? '' : undefined, ...pointerHandlers },
           h('input', {
             ref: slider, className: 't3mp-control-slider', 'data-t3mp-control': field,
             type: 'range', min: 0, max: Math.max(0, levels.length - 1), step: 1, value: index,
@@ -1648,11 +1714,12 @@ window.__ModuleLoader__.load({
               '--t3mp-rail-start': '0%',
               '--t3mp-rail-span': '100%',
               '--t3mp-progress': `${count > 1 ? Math.max(0, index) / (count - 1) * 100 : 0}%`,
+              '--t3mp-inset': index === 0 ? '3px' : index === count - 1 ? '-3px' : '0px',
             },
-          }),
+          }, h('span', { className: 't3mp-thumb' })),
           h('div', {
             className: 't3mp-levels', ref: stops,
-            style: segmented ? undefined : {
+            style: segmented ? { '--t3mp-segment': `${100 / count}%`, '--t3mp-offset': `${100 * index / count}%` } : {
               '--t3mp-intervals': Math.max(1, count - 1),
               '--t3mp-count': count,
               '--t3mp-index': index,
@@ -1984,7 +2051,7 @@ window.__ModuleLoader__.load({
         if (address !== null && isAddressCurrent(address)) remoteDisplay.rememberLabel(sessionId, expected, label)
       }, [address, isAddressCurrent, remoteDisplay, sessionId])
       const remoteControls = useMemo(() => ({ address, isAddressCurrent, authority, grant, remoteDisplay }), [address, authority, grant, isAddressCurrent, remoteDisplay])
-      const applySelection = useCallback((selection, waitForControls, isCurrent) => {
+      const applySelection = useCallback((selection, waitForControls, isCurrent, afterSwitch) => {
         const token = lifetime.current
         if (locked || !available || token == null || binding == null || getBinding() !== binding
           || selectionOperations.has(binding)) return
@@ -1999,6 +2066,11 @@ window.__ModuleLoader__.load({
             if (lifetime.current === token && getBinding() === binding && seenProjection.current === projection) {
               setReceipt({ binding, backend, selection: selected })
             }
+            if (afterSwitch) {
+              if (selected.model !== selection.model || selected.provider !== selection.provider) throw new Error('Model selection changed')
+              await afterSwitch(() => lifetime.current === token && getBinding() === binding && (seenProjection.current === projection
+                || (currentAddress.current?.model === selected.model && currentAddress.current.provider === `zr~${hostId}~${selected.provider}`)))
+            }
           } catch (error) {
             if (lifetime.current === token && getBinding() === binding) report('error.action', error)
             throw error
@@ -2009,7 +2081,7 @@ window.__ModuleLoader__.load({
         })
         selectionOperations.set(binding, operation)
         void operation.catch(() => {})
-      }, [available, backend, binding, getBinding, locked, projection, report, selectionOperations])
+      }, [available, backend, binding, getBinding, hostId, locked, projection, report, selectionOperations])
       const waitForSelection = useCallback(() => selectionOperations.get(binding), [binding, selectionOperations])
       const load = useCallback(() => {
         backend.load()
@@ -2057,12 +2129,34 @@ window.__ModuleLoader__.load({
         }
       }
       const current = originalSelection(selection) ?? originalSelection(catalog?.default)
+      const pendingControls = useRef(null)
+      // Zen replaces its draft control callback after resolving the new route.
+      useLayoutEffect(() => {
+        const pending = pendingControls.current
+        if (!pending) return
+        if (pending.hostId !== hostId || current?.provider !== pending.provider || current?.model !== pending.model) {
+          pendingControls.current = null
+          return
+        }
+        if (!onSelectModelControl || !modelControls || pending.previous === modelControls) return
+        pendingControls.current = null
+        for (const [field, value] of Object.entries(pending.changes)) {
+          if (modelControls[field]?.options?.includes(value)) onSelectModelControl(field, value)
+        }
+      }, [hostId, current?.provider, current?.model, modelControls, onSelectModelControl])
+      const confirmDraft = (next, changes) => {
+        const same = next.provider === current?.provider && next.model === current?.model
+        pendingControls.current = !same && Object.keys(changes).length
+          ? { ...next, hostId, previous: modelControls, changes } : null
+        onSelect(next)
+        if (same) for (const [field, value] of Object.entries(changes)) onSelectModelControl?.(field, value)
+      }
       const state = hostDirectoryState(catalog, current, catalogError)
       return h(ModelPicker, {
         sessionId: hostId, available: true, locked: disabled, state, catalog: hostAvailability(catalog),
         load: onReload, favoriteState, toggleFavorite: toggle,
         reloadFavorites: profile === undefined ? onReloadFavorites : profileFavorites.refresh,
-        applySelection: onSelect, openerRef, draftMode: true, showProviderIds: true, t: locale.bind(NS),
+        applySelection: confirmDraft, openerRef, draftMode: true, showProviderIds: true, t: locale.bind(NS),
         modelControls, modelControlSelection, onSelectModelControl,
       })
     }
@@ -2099,7 +2193,9 @@ window.__ModuleLoader__.load({
       const [favoriteOrder, setFavoriteOrder] = useState(null)
       const [query, setQuery] = useState('')
       const [highlight, setHighlight] = useState(0)
-      const [effortPreview, setEffortPreview] = useState(null)
+      const [choice, setChoice] = useState(null)
+      const [description, setDescription] = useState(null)
+      const confirmRef = useRef(null)
       const [menuPos, setMenuPos] = useState(null)
       const [menuReady, setMenuReady] = useState(false)
       const [toast, setToast] = useState(null)
@@ -2491,17 +2587,18 @@ window.__ModuleLoader__.load({
       }, [binding, controlOperations, directory, entry, getBinding, legacyIdle, remoteControls, runningNativeDraft, select, writableDraft])
 
       const shortcutOrigin = useRef(null)
-      const close = useCallback((restoreFocus, cancel = false) => {
+      const close = useCallback((restoreFocus, cancel = false, target) => {
         if (!openRef.current) return
         const origin = shortcutOrigin.current
         shortcutOrigin.current = null
-        setEffortPreview(null)
+        setChoice(null)
         const focused = document.activeElement
         const ownsFocus = panelRef.current?.contains(focused) || rootRef.current?.contains(focused)
           || speedRef.current?.contains(focused) || windowRef.current?.contains(focused)
-        openRef.current = false
         if (cancel) draftRef.current = null
+        else if (menu === 'models') confirmRef.current(target)
         else saveDraft()
+        openRef.current = false
         setOpen(false)
         setShowKeys(false)
         setKeyboard(false)
@@ -2510,12 +2607,12 @@ window.__ModuleLoader__.load({
         setCopyStatus(null)
         setQuery('')
         setHighlight(0)
-        if (restoreFocus !== true || (cancel && !ownsFocus)) return
+        if (restoreFocus !== true || !ownsFocus) return
         const trigger = activeTrigger.current ?? triggerRef.current
         queueMicrotask(() => {
           if (openRef.current || !rootRef.current) return
           if (document.activeElement !== focused && document.activeElement !== document.body) return
-          if (!cancel || !origin) {
+          if (!origin) {
             trigger?.focus({ preventScroll: true })
             return
           }
@@ -2526,7 +2623,7 @@ window.__ModuleLoader__.load({
           // The public input facade restores Lexical's stored selection as well as focus.
           session.get('conversation')?.input.for(session).focus()
         })
-      }, [saveDraft, activeTrigger, getSessionScope, scope])
+      }, [saveDraft, activeTrigger, getSessionScope, scope, menu])
 
       useLayoutEffect(() => {
         closeRef.current = close
@@ -2712,49 +2809,69 @@ window.__ModuleLoader__.load({
         if (!teamPending) setDisableRequest(null)
       }
 
-      const applyRemoteSelection = useCallback((selection) => {
-        saveDraft()
-        applySelection(selection, controlOperations.wait(binding, address, true), () => remoteControls.isAddressCurrent(address))
-      }, [address, applySelection, binding, controlOperations, remoteControls, saveDraft])
+      const staged = choice?.scope === scope && choice.from === currentKey && choice.binding === binding
+        && choice.generation === generation && menu === 'models' ? choice : null
+      const candidate = staged ? rowByKey.get(staged.key) : undefined
+      const switching = candidate && candidate.key !== currentKey
+      const host = draftMode ? sessionId : REMOTE_PROVIDER.exec(sessionId)?.[1] ?? 'local'
+      const targetKey = switching ? candidate.key : undefined
+      const targetControls = description?.key === targetKey && description?.scope === scope && description.generation === generation
+        ? description.controls : undefined
+      useEffect(() => {
+        if (!targetKey) return
+        const controller = new AbortController()
+        const [provider, model] = targetKey.split('\u0000')
+        const finish = (controls, error) => {
+          if (!controller.signal.aborted) setDescription({ key: targetKey, scope, generation, controls, error })
+        }
+        describeModel(host, provider, model, controller.signal).then(value => finish(value), error => finish({}, error))
+        return () => controller.abort()
+      }, [host, scope, targetKey, generation])
+      useLayoutEffect(() => { setChoice(null); setDescription(null) }, [scope, currentKey, binding, generation, menu, open])
 
-      const chooseModel = useCallback((row, requestedEffort) => {
-        if (locked) return
-        const isCurrent = displaySelection?.provider === row.provider && displaySelection.model === row.model.id
-        if (isCurrent && !draftMode && requestedEffort === undefined) {
-          close(true)
-          return
-        }
-        if (busy) return
-        modelPanelShownRef.current = true
-        modelPanelForceVisibleRef.current = true
-        const defaultEffort = requestedEffort ?? row.model.reasoning?.defaultEffort
-        const selection = isCurrent && requestedEffort === undefined ? displaySelection : {
-          provider: row.provider,
-          model: row.model.id,
-          ...defaultEffort === undefined ? {} : { reasoningEffort: defaultEffort },
-        }
-        if (applySelection !== undefined) {
-          if (draftMode) {
-            // A draft can explicitly pin the displayed Host default. Keep the
-            // model menu open so the shared settings remain visible and the
-            // composer button reflects the selection immediately.
-            applySelection(selection)
-            setMenu('models')
-            searchRef.current?.focus({ preventScroll: true })
-          } else {
-            modelPanelShownRef.current = true
-            applyRemoteSelection(selection)
+      const preselect = (row, changes = {}) => {
+        if (!row || row.unavailable || controlsBusy || locked || !available) return
+        setChoice({ scope, from: currentKey, generation, binding, key: row.key,
+          changes: { ...(row.key === staged?.key ? staged.changes : {}), ...changes } })
+      }
+
+      // Apply only the final target. Wait for its model receipt before saving route-specific settings.
+      useLayoutEffect(() => {
+        confirmRef.current = explicit => {
+          const row = explicit ?? candidate
+          if (!row) return saveDraft()
+          const same = row.key === currentKey
+          const changes = staged?.key === row.key ? staged.changes : {}
+          const { reasoningEffort, ...controls } = changes
+          if (locked || !available || controlsBusy || row.unavailable || getBinding() !== binding) {
+            draftRef.current = null
+            return
           }
-          return
+          if (same && !draftMode && (reasoningEffort === undefined || (!nativeRemoteEffort && !child))) {
+            if (reasoningEffort !== undefined) edit('reasoningEffort', reasoningEffort)
+            return saveDraft()
+          }
+          if (same && reasoningEffort !== undefined && disabledReason('effort')) return saveDraft()
+          const effort = reasoningEffort ?? (same ? current.reasoningEffort : row.model.reasoning?.defaultEffort)
+          const selection = { provider: row.provider, model: row.model.id, ...(effort == null ? {} : { reasoningEffort: effort }) }
+          if (draftMode) return applySelection(selection, controls)
+          if (!binding) return
+          if (!same) draftRef.current = null
+          else saveDraft()
+          const targetAddress = { sessionId, provider: remoteControls ? `zr~${host}~${row.provider}` : row.provider, model: selection.model }
+          const save = Object.keys(controls).length === 0 ? undefined : (valid = () => {
+            const latest = directory.getSnapshot().current
+            return getBinding() === binding && latest?.provider === selection.provider && latest.model === selection.model
+          }) => controlOperations.saveSwitchedControls(binding, targetAddress, controls,
+            () => generation === controlOperations.generation() && valid(), running)
+          if (remoteControls) {
+            applySelection(selection, controlOperations.wait(binding, address, true), () => remoteControls.isAddressCurrent(address), save)
+          } else {
+            lastActionRef.current = 'select'
+            controlOperations.switchModel(binding, directory, selection, select, () => getBinding() === binding, save)
+          }
         }
-        if (binding == null || getBinding() !== binding) return
-        saveDraft()
-        // The active row or slider may disappear or become disabled during selection.
-        searchRef.current?.focus({ preventScroll: true })
-        lastActionRef.current = 'select'
-        modelPanelShownRef.current = true
-        controlOperations.switchModel(binding, directory, selection, select, () => getBinding() === binding)
-      }, [applyRemoteSelection, applySelection, binding, busy, close, controlOperations, directory, displaySelection, draftMode, getBinding, locked, saveDraft, select])
+      })
 
       // The panel and all four buttons share one draft. Moving to another
       // button must neither save nor cancel an in-progress change.
@@ -2807,7 +2924,7 @@ window.__ModuleLoader__.load({
           if (event.key === 'Escape') {
             event.preventDefault()
             event.stopPropagation()
-            close(true, true)
+            close(true, menu !== 'models')
             return
           }
           if (menu !== 'models') return
@@ -2826,7 +2943,8 @@ window.__ModuleLoader__.load({
           if (row === undefined || (row.unavailable && row.provider !== provider)) return
           event.preventDefault()
           event.stopPropagation()
-          chooseModel(row)
+          confirmRef.current(row)
+          setChoice(null)
         }
         const resetKeys = () => setShowKeys(false)
         const onKeyUp = event => { if (event.key === 'Meta' || event.key === 'Control') resetKeys() }
@@ -2838,7 +2956,7 @@ window.__ModuleLoader__.load({
           window.removeEventListener('keyup', onKeyUp, true)
           window.removeEventListener('blur', resetKeys)
         }
-      }, [chooseModel, close, locked, busy, provider, open, visibleRows, menu, highlight, copy])
+      }, [close, locked, busy, provider, open, visibleRows, menu, highlight, copy])
 
       // Lend this seat to the document-wide toggle chord. The handle reads the
       // live DOM and the current props, so it is never stale between the
@@ -2867,7 +2985,7 @@ window.__ModuleLoader__.load({
         let frame = 0
         let attempts = 0
         const focusSearch = () => {
-          if (!openRef.current || menu !== 'models') return
+          if (!openRef.current || menu !== 'models' || panelRef.current?.contains(document.activeElement)) return
           const input = searchRef.current
           if (input !== null) {
             input.focus({ preventScroll: true })
@@ -2966,67 +3084,53 @@ window.__ModuleLoader__.load({
       }, [activeTrigger, draftControlsPending, loadingControls, menu, modelMenuPending, open])
 
       const highlighted = visibleRows[highlight]
-      useLayoutEffect(() => { setEffortPreview(null) }, [scope, menu, query, highlighted?.key, currentKey, editedValues.reasoningEffort])
       if (!available) return null
 
-      const moveHighlight = (delta) => {
-        const count = visibleRows.length
-        if (count === 0) return
-        setKeyboard(true)
-        setHighlight((previous) => (previous + delta + count) % count)
-      }
-
-      // A highlighted search result may have a completely different effort ladder.
-      // Keep Tab changes out of the current model's settings until confirmation.
-      const preview = effortPreview?.key === highlighted?.key ? effortPreview : null
-      const onPanelKeyDown = (event) => {
-        if (menu !== 'models' || event.nativeEvent.isComposing) return
+      const onPanelKeyDown = event => {
+        if (menu !== 'models' || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
         const active = document.activeElement
-        if (event.key === 'Tab' || (event.key === 'Enter' && preview)) {
-          const index = active === searchRef.current ? highlight : rowRefs.current.indexOf(active)
-          const target = visibleRows[index]
-          if (event.key === 'Enter' && target !== highlighted) return
-          if (!target || target.unavailable || locked || !available || controlsBusy || teamPending
-            || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.keyCode === 229) return
-          const currentTarget = target.key === currentRow?.key
-          if (currentTarget && (target.key !== currentKey || disabledReason('effort'))) return
-          const ladder = target.model.reasoning?.efforts?.filter(level => validEffort(level.id)) ?? []
-          const allowed = level => !currentTarget || efforts === undefined || efforts.includes(level.id)
-          const staged = preview?.key === target.key ? preview.value : undefined
-          if (event.key === 'Enter') {
-            if (!ladder.some(level => level.id === staged && allowed(level))) return
-            event.preventDefault()
-            setEffortPreview(null)
-            if (currentTarget && !draftMode && !nativeRemoteEffort && !child) {
-              edit('reasoningEffort', staged)
-              close(true)
-            } else chooseModel(target, staged)
-            return
-          }
-          const initial = currentTarget ? editedValues.reasoningEffort ?? effectiveEffort : target.model.reasoning?.defaultEffort
-          const from = ladder.findIndex(level => level.id === (staged ?? initial))
+        const rowIndex = rowRefs.current.indexOf(active)
+        const search = active === searchRef.current
+        if (event.key === 'Enter' && (search || rowIndex !== -1 || active?.hasAttribute('data-t3mp-control'))) {
+          event.preventDefault()
+          const target = candidate ?? (rowIndex !== -1 ? visibleRows[rowIndex] : search && searching ? highlighted : undefined)
+          if (target?.unavailable || (search && searching && !target)) return
+          close(true, false, target)
+          return
+        }
+        if (!search && rowIndex === -1) return
+        if (event.key === 'Tab') {
+          if (event.altKey || event.ctrlKey || event.metaKey || controlsBusy || locked || teamPending) return
+          const row = search ? candidate ?? (searching ? highlighted : currentRow ?? highlighted) : visibleRows[rowIndex]
+          if (!row || row.unavailable) return
+          const same = row.key === currentKey
+          if (same && disabledReason('effort')) return
+          const ladder = row.model.reasoning?.efforts?.filter(level => validEffort(level.id)) ?? []
+          const availableEfforts = same ? efforts : row === candidate ? targetControls?.efforts : undefined
+          const allowed = level => !Array.isArray(availableEfforts) || availableEfforts.includes(level.id)
+          const initial = same ? editedValues.reasoningEffort ?? effectiveEffort : row.model.reasoning?.defaultEffort
+          const from = ladder.findIndex(level => level.id === ((row === candidate ? staged.changes.reasoningEffort : undefined) ?? initial))
           if (from < 0 || ladder.filter(allowed).length < 2) return
           const next = (event.shiftKey ? ladder.slice(0, from).reverse() : ladder.slice(from + 1)).find(allowed)
-          if (!next) return // At either end, keep native focus navigation.
+          if (!next) return
           event.preventDefault()
           setKeyboard(true)
-          setHighlight(index)
-          setEffortPreview({ key: target.key, value: next.id, label: next.name ?? next.id })
-          return
-        }
-        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-          if (active !== searchRef.current && !rowRefs.current.includes(active)) return
+          setHighlight(visibleRows.indexOf(row))
+          preselect(row, { reasoningEffort: next.id })
+        } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault()
-          // Keep Enter and Alt+C on the same row when navigation started on a button.
-          searchRef.current?.focus({ preventScroll: true })
-          moveHighlight(event.key === 'ArrowDown' ? 1 : -1)
-          return
-        }
-        if (event.key === 'Enter') {
-          if (document.activeElement === searchRef.current) {
-            event.preventDefault()
-            const row = visibleRows[highlight]
-            if (row !== undefined && (!row.unavailable || row.provider === provider)) chooseModel(row)
+          const count = visibleRows.length
+          let index = rowIndex !== -1 ? rowIndex : visibleRows.indexOf(candidate ?? (searching ? highlighted : currentRow))
+          const delta = event.key === 'ArrowDown' ? 1 : -1
+          if (index < 0 && delta < 0) index = 0
+          for (let i = 0; i < count; i++) {
+            index = (index + delta + count) % count
+            if (visibleRows[index].unavailable) continue
+            searchRef.current?.focus({ preventScroll: true })
+            setKeyboard(true)
+            setHighlight(index)
+            preselect(visibleRows[index])
+            break
           }
         }
       }
@@ -3034,6 +3138,7 @@ window.__ModuleLoader__.load({
       const railSelect = (id) => {
         const selected = id === pane ? '' : id
         const order = [selected, ...preferred.filter(item => item && item !== selected)].slice(0, 16)
+        setChoice(null)
         setFilter({ scope, order })
         rememberFilter(scope, order)
         setKeyboard(false)
@@ -3088,10 +3193,10 @@ window.__ModuleLoader__.load({
         const title = `${modelId} · ${row.model.name}`
         return h('div', {
           key: row.key,
-          className: ['t3mp-row', isSelected && 't3mp-row-selected',
+          className: ['t3mp-row', row === (candidate ?? (searching && keyboard ? highlighted : currentRow)) && 't3mp-row-selected',
             keyboard && highlight === index && 't3mp-row-active', disabled && 't3mp-row-disabled'].filter(Boolean).join(' '),
           onMouseMove: () => {
-            if (rowRefs.current.includes(document.activeElement)) return
+            if (candidate || rowRefs.current.includes(document.activeElement)) return
             setKeyboard(false)
             setHighlight(index)
           },
@@ -3113,7 +3218,12 @@ window.__ModuleLoader__.load({
             onClick: event => {
               const skip = event.detail > 0 && touch.current?.copied && touch.current.key === row.key
               cancelPress()
-              if (!skip) chooseModel(row)
+              if (!skip) {
+                setKeyboard(false)
+                setHighlight(index)
+                preselect(row)
+                searchRef.current?.focus({ preventScroll: true })
+              }
             },
           },
             h('span', { className: 't3mp-row-provider', role: 'img', 'aria-label': row.providerName, title: row.providerName },
@@ -3122,7 +3232,6 @@ window.__ModuleLoader__.load({
               h('span', { className: 't3mp-row-id', title: modelId }, modelId),
               h('span', { className: 't3mp-row-name', title: row.model.name }, row.model.name),
             ),
-            preview?.key === row.key && h('span', { className: 't3mp-badge t3mp-effort-preview', 'aria-live': 'polite' }, preview.label),
             row.unavailable ? h('span', { className: 't3mp-badge' }, t('badge.unavailable')) : null,
             label !== undefined && h('kbd', { className: 't3mp-kbd', title: t('shortcut.aria', { label }) }, label),
           ),
@@ -3197,13 +3306,13 @@ window.__ModuleLoader__.load({
             'aria-label': t('search.placeholder'),
             autoComplete: 'off',
             spellCheck: false,
-            onChange: (event) => { setKeyboard(!!event.target.value); setQuery(event.target.value) },
+            onChange: (event) => { setChoice(null); setKeyboard(!!event.target.value); setQuery(event.target.value) },
             onKeyDown: onSearchKeyDown,
             onMouseDown: (event) => { event.stopPropagation() },
           }),
           rail ?? h('button', {
             type: 'button', className: 't3mp-rail-button', 'aria-label': t('search.clear'),
-            onClick: () => { setQuery(''); setKeyboard(false); searchRef.current?.focus() },
+            onClick: () => { setChoice(null); setQuery(''); setKeyboard(false); searchRef.current?.focus() },
           }, icon(h('path', { d: 'm6 6 12 12M18 6 6 18' }))),
         ),
       )
@@ -3233,52 +3342,60 @@ window.__ModuleLoader__.load({
         ))
       }
 
+      const changes = staged?.changes ?? {}
+      const targetSpeed = targetControls?.speed
+      const targetWindow = targetControls?.contextWindow
+      const targetReasoning = candidate?.model.reasoning
+      const sliderOptions = switching ? {
+        effort: targetReasoning?.efforts?.filter(level => validEffort(level.id)
+          && (!Array.isArray(targetControls?.efforts) || targetControls.efforts.includes(level.id)))
+          .map(level => ({ value: level.id, label: level.name ?? level.id })) ?? [],
+        speed: validControl(targetSpeed, value => SPEEDS.has(value))
+          ? targetSpeed.options.map(value => ({ value, label: t(`speed.${value}`) })) : [],
+        contextWindow: validControl(targetWindow, validTokens) ? targetWindow.options.map(value => ({
+          value, label: compactTokens(value), ariaLabel: t('contextWindow.tokens', { count: value }),
+        })) : [],
+      } : options
       const controlValues = {
-        effort: menuBatch ? editedValues.reasoningEffort : editedValues.reasoningEffort ?? reasoning?.defaultEffort ?? null,
-        speed: editedValues.speed,
-        contextWindow: editedValues.contextWindow,
+        effort: changes.reasoningEffort ?? (switching ? targetReasoning?.defaultEffort
+          : menuBatch ? editedValues.reasoningEffort : editedValues.reasoningEffort ?? reasoning?.defaultEffort ?? null),
+        speed: changes.speed ?? (switching ? targetSpeed?.value : editedValues.speed),
+        contextWindow: changes.contextWindow ?? (switching ? targetWindow?.value : editedValues.contextWindow),
       }
       const modelsOpen = menu === 'models'
       const keepControls = (nativeRemoteEffort || child) && pendingTarget?.provider === provider && pendingTarget?.model === model
-      const visibleControls = Object.entries(options).filter(([field, choices]) => {
+      const visibleControls = Object.entries(sliderOptions).filter(([field, choices]) => {
         if (choices.length <= (field === 'effort' ? 0 : 1)) return false
         return modelsOpen || field === menu
       })
       const reasons = new Set()
       const controlRows = visibleControls.map(([field, choices]) => {
-        const useNativeEffort = field === 'effort' && (draftMode || nativeRemoteEffort || child)
         const value = controlValues[field]
         const isListed = choices.some(choice => choice.value === value)
-        const reason = disabledReason(field) ?? (isListed && choices.length === 1 ? 'status.singleEffort' : undefined)
+        const reason = switching
+          ? (controlsBusy || locked || teamPending || candidate.unavailable || revokedDisplay
+            || (field !== 'effort' && (draftMode ? !onSelectModelControl : !canGuard)) ? 'status.controlsUnavailable' : undefined)
+          : disabledReason(field) ?? (isListed && choices.length === 1 ? 'status.singleEffort' : undefined)
         if (reason) reasons.add(reason)
         return h(DiscreteControl, {
-          key: `${sessionId}\u0000${provider}\u0000${model}\u0000${field}`,
+          key: `${sessionId}\u0000${field}`,
           field, t,
           label: t(`${field}.row`),
-          options: isListed ? choices : [{ value, label: effortLabel, selectable: false }, ...choices],
+          options: isListed ? choices : [{ value, label: switching ? t('effort.providerDefault') : effortLabel, selectable: false }, ...choices],
           value,
           disabled: reason !== undefined,
           edit: (value) => {
-            if (useNativeEffort) {
-              const selection = { provider, model, ...(value === null ? {} : { reasoningEffort: value }) }
-              if (draftMode) applySelection(selection)
-              else if (remoteControls !== undefined) applyRemoteSelection(selection)
-              else if (binding != null && getBinding() === binding) {
-                // The subagent service owns its route, even with Magpie batch controls.
-                saveDraft()
-                controlOperations.switchModel(binding, directory, selection, select, () => getBinding() === binding)
-              }
-            } else if (draftMode) {
-              onSelectModelControl?.(field, value)
-            } else {
-              edit(field === 'effort' ? 'reasoningEffort' : field, value)
-            }
+            const name = field === 'effort' ? 'reasoningEffort' : field
+            if (switching || draftMode || (field === 'effort' && (child || nativeRemoteEffort || staged?.changes.reasoningEffort))) preselect(candidate ?? currentRow, { [name]: value })
+            else edit(name, value)
           },
         })
       })
       let controlsFeedback = null
       if (busy) {
         controlsFeedback = h('div', { className: 't3mp-status', role: 'status' }, t('status.switchingModel'))
+      } else if (switching) {
+        if (targetControls && description.error) controlsFeedback = h('div', { className: 't3mp-error', role: 'alert' }, t('status.controlsUnavailable'))
       } else if (entry?.loadError !== undefined) {
         controlsFeedback = h('div', { className: 't3mp-error', role: 'alert' },
           h('span', null, t('error.controlsLoad', { message: controlErrorMessage(entry.loadError, t) })),
@@ -3359,11 +3476,12 @@ window.__ModuleLoader__.load({
           compactControl ? null : statusNodes,
           modelsOpen && h('div', { className: 't3mp-list scrollable' }, visibleRows.map(renderModelRow)),
           modelsOpen && empty ? h('div', { className: 't3mp-empty' }, t('empty.models')) : null,
-          compactControl ? null : busy && !keepControls && !(modelsOpen && draftMode) ? null : controlRows,
+          compactControl ? null : busy && !keepControls && !(modelsOpen && draftMode) ? null
+            : modelsOpen ? h(ModelSettings, { pending: switching && !targetControls }, controlRows) : controlRows,
           !modelsOpen && !busy && !controlRows.length && !controlsFeedback
             ? h('div', { className: 't3mp-status', role: 'status' }, t('status.controlsUnavailable')) : null,
           compactControl ? null : controlsFeedback,
-          compactControl ? null : busy ? null : saveFeedback,
+          compactControl || busy || switching ? null : saveFeedback,
           modelsOpen && copyStatus && h('span', { className: 't3mp-copy-status-sr', role: 'status', 'aria-live': 'polite' }, copyStatus.text),
           modelsOpen && hasTeam && h('section', { className: 't3mp-team t3mp-team-panel', 'aria-label': t('team.settings') },
             h('label', { className: 't3mp-team-row', title: t('team.description') }, t('team.label'),
@@ -3632,7 +3750,10 @@ window.__ModuleLoader__.load({
   --end: 22px; position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 22px 36px 14px 22px; column-gap: 7px; align-items: center;
   border-radius: 8px; color: var(--dsw-alias-label-primary);
 }
-.t3mp-row-active, .t3mp-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.t3mp-row-selected, .t3mp-row-active { background: var(--dsw-alias-interactive-bg-hover, rgba(127,127,127,.13)); }
+.t3mp-row:not(.t3mp-row-selected):not(.t3mp-row-active):hover {
+  background: color-mix(in srgb, var(--dsw-alias-interactive-bg-hover) 55%, transparent);
+}
 .t3mp-pick {
   grid-column: 1; display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; min-height: 34px;
   color: inherit; padding: 3px 4px 3px 8px; border: 0; border-radius: inherit;
@@ -3703,6 +3824,11 @@ window.__ModuleLoader__.load({
   .t3mp-row { --end: 64px; }
 }
 
+.t3mp-settings { flex: none; overflow: clip; position: relative; }
+.t3mp-settings[aria-busy]::after {
+  content: ''; position: absolute; inset: auto 12px 6px 95px; height: 2px; border-radius: 2px;
+  background: var(--dsw-alias-border-l2); pointer-events: none;
+}
 .t3mp-control-row {
   flex: 0 0 auto; margin: 0 12px; font-size: 12px; user-select: none;
   color: var(--dsw-alias-label-primary);
@@ -3767,6 +3893,11 @@ window.__ModuleLoader__.load({
 }
 .t3mp-track::after { width: var(--t3mp-progress); background: var(--t3mp-selected); }
 .t3mp-track:active { cursor: grabbing; }
+.t3mp-thumb {
+  position: absolute; top: 13px; left: calc(var(--t3mp-progress) + var(--t3mp-inset));
+  width: 12px; height: 12px; border-radius: 50%; corner-shape: round;
+  transform: translate(-50%, -50%); background: var(--t3mp-selected); pointer-events: none;
+}
 .t3mp-tick {
   position: absolute; left: var(--t3mp-tick-left, 50%); top: -13px; transform: translate(-50%, -50%); z-index: 2;
   box-sizing: border-box; width: 6px; height: 6px; border-radius: 50% !important;
@@ -3774,7 +3905,7 @@ window.__ModuleLoader__.load({
 }
 .t3mp-level[data-past] .t3mp-tick { background: var(--t3mp-selected); }
 .t3mp-level[aria-pressed="true"] .t3mp-tick {
-  width: 12px; height: 12px; background: var(--t3mp-selected);
+  width: 12px; height: 12px; opacity: 0;
 }
 .t3mp-effort .t3mp-level:first-child[aria-pressed="true"] .t3mp-tick { transform: translate(calc(-50% + 3px), -50%); }
 .t3mp-effort .t3mp-level:last-child[aria-pressed="true"] .t3mp-tick { transform: translate(calc(-50% - 3px), -50%); }
@@ -3787,11 +3918,28 @@ window.__ModuleLoader__.load({
 .t3mp-segmented:not(:has(+ .t3mp-segmented)) { padding-bottom: 14px; }
 /* Enlarge the touch area without increasing the visible height of the buttons. */
 .t3mp-segmented .t3mp-scale::before { content: ''; position: absolute; inset: -4px 0; }
-.t3mp-segmented .t3mp-levels { background: var(--t3mp-soft); border-radius: 999px; }
+.t3mp-segmented .t3mp-levels { position: relative; background: var(--t3mp-soft); border-radius: 999px; }
+.t3mp-segmented .t3mp-levels::before {
+  content: ''; position: absolute; inset-block: 0; left: var(--t3mp-offset); width: var(--t3mp-segment);
+  border-radius: inherit; background: var(--t3mp-selected); pointer-events: none;
+}
 .t3mp-segmented .t3mp-level { flex: 1 1 0; min-height: 22px; border-radius: 999px; font-size: 11.4px; font-variant-numeric: tabular-nums; }
 .t3mp-segmented .t3mp-level-text { display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
 .t3mp-segmented .t3mp-level[aria-pressed="true"] {
-  background: var(--t3mp-selected); color: var(--dsw-alias-bg-layer-2); font-weight: 550;
+  color: var(--dsw-alias-bg-layer-2); font-weight: 550;
+}
+@keyframes t3mp-level-in { from { opacity: 0; transform: translateY(2px); } }
+@keyframes t3mp-wait { from { opacity: 0; } to { opacity: .7; } }
+@media (prefers-reduced-motion: no-preference) {
+  .t3mp-settings { --move: 160ms cubic-bezier(.2,.75,.25,1); }
+  .t3mp-settings[aria-busy]::after { animation: t3mp-wait 180ms 110ms backwards; }
+  .t3mp-settings .t3mp-scale:not([data-dragging]) .t3mp-thumb { transition: left var(--move); }
+  .t3mp-settings .t3mp-scale:not([data-dragging]) .t3mp-track::after { transition: width var(--move); }
+  .t3mp-settings .t3mp-segmented .t3mp-scale:not([data-dragging]) .t3mp-levels::before,
+  .t3mp-settings .t3mp-effort .t3mp-level { transition: left var(--move), width var(--move); }
+  .t3mp-settings .t3mp-level { animation: t3mp-level-in 135ms ease-out; }
+  .t3mp-settings .t3mp-level-text { transition: color 100ms ease; }
+  .t3mp-row { transition: background-color 100ms ease; }
 }
 .t3mp-control-row[aria-disabled="true"] { opacity: 0.55; }
 .t3mp-star[aria-disabled="true"], .t3mp-control-row[aria-disabled="true"] * { cursor: default; }
