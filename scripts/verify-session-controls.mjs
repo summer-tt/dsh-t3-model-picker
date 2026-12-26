@@ -2051,6 +2051,54 @@ try {
     button.focus()
     return document.activeElement === button
   })
+  const searchSettleFocusInsidePanel = () => page.evaluate(() => {
+    const panelNode = document.querySelector('.t3mp-panel')
+    const active = document.activeElement
+    return panelNode !== null && active !== null && panelNode.contains(active)
+  })
+  const tabOutOfSearchSettlePanel = async (key = 'Tab', attempts = 6) => {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      await page.keyboard.press(key)
+      if (!await searchSettleFocusInsidePanel()) return
+    }
+    assert.fail(`Focus stayed inside the panel after ${attempts} ${key} presses: ${JSON.stringify(await readSearchSettleRowState())}`)
+  }
+  // The D10 cases need a layout with no controls and no Team switch at once, so
+  // the last model row is also the last focusable element inside the panel.
+  const prepareSearchSettleNoControls = async (id, label) => {
+    const previousAvailability = availability
+    const previousEfforts = efforts
+    availability = { speed: false, contextWindow: false }
+    efforts = []
+    const restore = () => {
+      availability = previousAvailability
+      efforts = previousEfforts
+    }
+    try {
+      await setSearchSettleGroups(id, { firstRowNoReasoning: true, secondRowNoReasoning: true })
+      preferences.set(key(id), { ...searchSettlePrefs.current })
+      preferences.set('preview', { ...searchSettlePrefs.target })
+      await page.evaluate(id => window.fixture.render(id, false, false, null, 'open'), id)
+      await openModel(0)
+      const counts = await panel.evaluate(node => ({
+        controls: node.querySelectorAll('[data-t3mp-control]').length,
+        controlRows: node.querySelectorAll('.t3mp-control-row').length,
+        teamSwitch: node.querySelectorAll('.t3mp-team-switch').length,
+      }))
+      assert.deepEqual(counts, { controls: 0, controlRows: 0, teamSwitch: 0 },
+        `${label}: the no-controls layout renders no controls and no Team switch: ${JSON.stringify(counts)}`)
+      const describe = page.waitForResponse(response => response.request().method() === 'POST'
+        && response.url() === `${origin}/_dsh/zen-remote/new-conversation`
+        && response.request().postDataJSON()?.modelControls?.model === otherModel)
+      await queryBox.fill('astra')
+      await describe
+      await searchSettleFrame()
+      return restore
+    } catch (error) {
+      restore()
+      throw error
+    }
+  }
   const readSearchSettleControls = () => page.evaluate(() => {
     const settings = document.querySelector('.t3mp-settings')
     const read = field => document.querySelector(`[data-t3mp-control="${field}"]`)?.getAttribute('aria-valuetext') ?? null
@@ -3054,6 +3102,134 @@ try {
     await searchSettleFrame()
     assert.equal(posts().length, before)
     assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+  })
+
+  await searchSettleCase('D10 Tab out of the panel keeps the implicit preview selected and copied', 'search-settle-d10-tab-out', async id => {
+    const restore = await prepareSearchSettleNoControls(id, 'D10 forward')
+    try {
+      const before = posts().length
+      const initial = await readSearchSettleRowState()
+      assert.deepEqual(initial, { selected: ['Astra One'], active: ['Astra One'], focus: 'search' },
+        `D10 forward implicit preview starts on the first row: ${JSON.stringify(initial)}`)
+      await tabToSearchSettleRow('Astra Two')
+      const onSecond = await readSearchSettleRowState()
+      assert.equal(onSecond.focus, 'Astra Two', `D10 forward Tab reaches the second row: ${JSON.stringify(onSecond)}`)
+      assert.deepEqual(onSecond.selected, ['Astra One'],
+        `D10 forward keeps the implicit preview on the first row while focus is on the second: ${JSON.stringify(onSecond)}`)
+      assert.deepEqual(onSecond.active, ['Astra Two'],
+        `D10 forward activates the focused second row: ${JSON.stringify(onSecond)}`)
+      await tabOutOfSearchSettlePanel('Tab')
+      const outside = await readSearchSettleRowState()
+      assert.equal(await searchSettleFocusInsidePanel(), false,
+        `D10 forward Tab leaves the panel from the last row: ${JSON.stringify(outside)}`)
+      await page.waitForTimeout(650)
+      const state = await readSearchSettleRowState()
+      const inside = await searchSettleFocusInsidePanel()
+      await page.evaluate(() => { window.copied = undefined })
+      await page.keyboard.press('Alt+KeyC')
+      await page.waitForFunction(() => window.copied !== undefined)
+      const copied = await page.evaluate(() => window.copied)
+      const detail = JSON.stringify({ state, inside, copied })
+      assert.equal(inside, false, `D10 forward focus stays outside the panel after the settle window: ${detail}`)
+      assert.deepEqual(state.selected, ['Astra One'], `D10 forward keeps the previewed row selected after focus leaves the panel: ${detail}`)
+      assert.deepEqual(state.active, ['Astra One'], `D10 forward the active highlight follows the previewed row after focus leaves the panel: ${detail}`)
+      assert.equal(copied, `${provider}/${otherModel}`,
+        `D10 forward Alt+C copies the previewed row after focus leaves the panel: ${detail}`)
+      assert.equal(posts().length, before, 'D10 forward leaving the panel writes nothing')
+      assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false,
+        'D10 forward leaving the panel does not switch models')
+    } finally {
+      restore()
+    }
+  })
+
+  await searchSettleCase('D10 reverse Shift+Tab out of the panel keeps the implicit preview active', 'search-settle-d10-shift-tab-out', async id => {
+    const restore = await prepareSearchSettleNoControls(id, 'D10 reverse')
+    try {
+      const before = posts().length
+      await tabToSearchSettleRow('Astra Two')
+      const onSecond = await readSearchSettleRowState()
+      assert.equal(onSecond.focus, 'Astra Two', `D10 reverse Tab reaches the second row: ${JSON.stringify(onSecond)}`)
+      assert.deepEqual(onSecond.active, ['Astra Two'],
+        `D10 reverse activates the focused second row: ${JSON.stringify(onSecond)}`)
+      await tabOutOfSearchSettlePanel('Shift+Tab')
+      const outside = await readSearchSettleRowState()
+      assert.equal(await searchSettleFocusInsidePanel(), false,
+        `D10 reverse Shift+Tab leaves the panel: ${JSON.stringify(outside)}`)
+      await page.waitForTimeout(650)
+      const state = await readSearchSettleRowState()
+      const inside = await searchSettleFocusInsidePanel()
+      const detail = JSON.stringify({ state, inside })
+      assert.equal(inside, false, `D10 reverse focus stays outside the panel after the settle window: ${detail}`)
+      assert.deepEqual(state.selected, ['Astra One'], `D10 reverse keeps the previewed row selected after focus leaves the panel: ${detail}`)
+      assert.deepEqual(state.active, ['Astra One'], `D10 reverse the active highlight follows the previewed row after focus leaves the panel: ${detail}`)
+      assert.equal(posts().length, before, 'D10 reverse leaving the panel writes nothing')
+      assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false,
+        'D10 reverse leaving the panel does not switch models')
+    } finally {
+      restore()
+    }
+  })
+
+  await searchSettleCase('D10 focus on the second row keeps its active highlight and Enter target without controls', 'search-settle-d10-focus-guard', async id => {
+    const restore = await prepareSearchSettleNoControls(id, 'D10 focus guard')
+    try {
+      const before = posts().length
+      await tabToSearchSettleRow('Astra Two')
+      await page.waitForTimeout(650)
+      const state = await readSearchSettleRowState()
+      await page.keyboard.press('Enter')
+      await panel.waitFor({ state: 'hidden' })
+      await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+      const calls = await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id)
+      const detail = JSON.stringify({ state, calls })
+      assert.deepEqual(state.selected, ['Astra One'], `D10 focus guard keeps the implicit preview on the first row: ${detail}`)
+      assert.deepEqual(state.active, ['Astra Two'], `D10 focus guard keeps the active highlight on the focused row: ${detail}`)
+      assert.equal(state.focus, 'Astra Two', `D10 focus guard keeps focus on the second row: ${detail}`)
+      assert.deepEqual(calls, [{ sessionId: id, provider, model: 'focus-model' }],
+        `D10 focus guard Enter commits the focused second row: ${detail}`)
+      assert.equal(posts().length, before)
+      await page.evaluate(id => window.fixture.releaseSelect(id), id)
+      await searchSettleFrame()
+      assert.equal(posts().length, before)
+      assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+    } finally {
+      restore()
+    }
+  })
+
+  await searchSettleCase('D10 clicking the second row keeps the keyboard highlight off without controls', 'search-settle-d10-click-guard', async id => {
+    const restore = await prepareSearchSettleNoControls(id, 'D10 click guard')
+    try {
+      const before = posts().length
+      const rows = panel.locator('.t3mp-row')
+      assert.equal(await rows.count(), 2)
+      await tabToSearchSettleRow('Astra Two')
+      const beforeClick = await readSearchSettleRowState()
+      assert.equal(beforeClick.focus, 'Astra Two',
+        `D10 click guard starts with focus on the second row: ${JSON.stringify(beforeClick)}`)
+      await rows.nth(1).locator('[data-t3mp-row]').click()
+      await page.waitForFunction(() => document.querySelector('.t3mp-row-selected .t3mp-row-name')?.textContent === 'Astra Two')
+      await page.waitForTimeout(650)
+      const state = await readSearchSettleRowState()
+      const detail = JSON.stringify({ state })
+      assert.deepEqual(state.selected, ['Astra Two'], `D10 click guard keeps the clicked row selected: ${detail}`)
+      assert.deepEqual(state.active, [], `D10 click guard keeps the keyboard highlight off after the click: ${detail}`)
+      assert.equal(state.focus, 'search', `D10 click guard leaves focus in the search box: ${detail}`)
+      await page.keyboard.press('Enter')
+      await panel.waitFor({ state: 'hidden' })
+      await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+      const calls = await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id)
+      assert.deepEqual(calls, [{ sessionId: id, provider, model: 'focus-model' }],
+        `D10 click guard Enter commits the clicked second row: ${JSON.stringify({ state, calls })}`)
+      assert.equal(posts().length, before)
+      await page.evaluate(id => window.fixture.releaseSelect(id), id)
+      await searchSettleFrame()
+      assert.equal(posts().length, before)
+      assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+    } finally {
+      restore()
+    }
   })
 
   if (searchSettleFailures.length > 0) {

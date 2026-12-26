@@ -3545,6 +3545,7 @@ window.__ModuleLoader__.load({
         role: 'dialog',
         'aria-label': t(modelsOpen ? 'panel.aria' : `${menu}.row`),
         onFocusCapture: () => setFocusSync(value => value + 1),
+        onBlurCapture: () => setFocusSync(value => value + 1),
         onKeyDown: onPanelKeyDown,
       },
         h('div', { className: 't3mp-main' },
