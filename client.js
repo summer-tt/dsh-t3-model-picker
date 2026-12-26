@@ -2885,9 +2885,9 @@ window.__ModuleLoader__.load({
         return () => { window.clearTimeout(timer) }
       }, [open, menu, query, searching, searchFirstKey, composing, scope, currentKey, binding, generation])
 
-      // Returning focus from a row to search restores the automatic preview's
-      // highlight. Read the committed choice here rather than in the focus
-      // handler: a row click focuses search before its explicit choice commits.
+      // Moving focus off a row restores the automatic preview's highlight.
+      // Read the committed choice here rather than in the focus listener:
+      // a row click focuses search before its explicit choice commits.
       useLayoutEffect(() => {
         if (!open || menu !== 'models' || staged?.implicit !== true) return
         if (rowRefs.current.includes(document.activeElement)) return
@@ -3378,7 +3378,6 @@ window.__ModuleLoader__.load({
             },
             onCompositionStart: () => setComposing(true),
             onCompositionEnd: () => setComposing(false),
-            onFocus: () => setFocusSync(value => value + 1),
             onKeyDown: onSearchKeyDown,
             onMouseDown: (event) => { event.stopPropagation() },
           }),
@@ -3545,6 +3544,7 @@ window.__ModuleLoader__.load({
         style: panelStyle,
         role: 'dialog',
         'aria-label': t(modelsOpen ? 'panel.aria' : `${menu}.row`),
+        onFocusCapture: () => setFocusSync(value => value + 1),
         onKeyDown: onPanelKeyDown,
       },
         h('div', { className: 't3mp-main' },
