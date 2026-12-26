@@ -2206,6 +2206,7 @@ window.__ModuleLoader__.load({
       const [menuReady, setMenuReady] = useState(false)
       const [toast, setToast] = useState(null)
       const [composing, setComposing] = useState(false)
+      const [focusSync, setFocusSync] = useState(0)
 
       const rootRef = useRef(null)
       const triggerRef = useRef(null)
@@ -2882,7 +2883,19 @@ window.__ModuleLoader__.load({
           latest.preselect(row, {}, { implicit: true })
         }, SEARCH_SETTLE_MS)
         return () => { window.clearTimeout(timer) }
-      }, [open, menu, query, searching, searchFirstKey, composing])
+      }, [open, menu, query, searching, searchFirstKey, composing, scope, currentKey, binding, generation])
+
+      // Returning focus from a row to search restores the automatic preview's
+      // highlight. Read the committed choice here rather than in the focus
+      // handler: a row click focuses search before its explicit choice commits.
+      useLayoutEffect(() => {
+        if (!open || menu !== 'models' || staged?.implicit !== true) return
+        if (rowRefs.current.includes(document.activeElement)) return
+        const index = visibleRows.findIndex(row => row.key === staged.key)
+        if (index < 0) return
+        if (highlight !== index) setHighlight(index)
+        if (!keyboard) setKeyboard(true)
+      }, [focusSync, open, menu, staged, visibleRows, highlight, keyboard])
 
       // Apply only the final target. Wait for its model receipt before saving route-specific settings.
       useLayoutEffect(() => {
@@ -3365,6 +3378,7 @@ window.__ModuleLoader__.load({
             },
             onCompositionStart: () => setComposing(true),
             onCompositionEnd: () => setComposing(false),
+            onFocus: () => setFocusSync(value => value + 1),
             onKeyDown: onSearchKeyDown,
             onMouseDown: (event) => { event.stopPropagation() },
           }),

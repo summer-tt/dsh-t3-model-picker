@@ -2030,6 +2030,13 @@ try {
     if (!(node instanceof Element) || !node.matches('[data-t3mp-row]')) return null
     return node.closest('.t3mp-row')?.querySelector('.t3mp-row-name')?.textContent ?? null
   })
+  const tabToSearchSettleRow = async (name, attempts = 6) => {
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      await page.keyboard.press('Tab')
+      if (await focusedSearchSettleRow() === name) return
+    }
+    assert.fail(`Tab did not reach row ${name}: ${JSON.stringify(await readSearchSettleRowState())}`)
+  }
   const readSearchSettleControls = () => page.evaluate(() => {
     const settings = document.querySelector('.t3mp-settings')
     const read = field => document.querySelector(`[data-t3mp-control="${field}"]`)?.getAttribute('aria-valuetext') ?? null
@@ -2743,6 +2750,168 @@ try {
     const calls = await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id)
     assert.deepEqual(calls, [{ sessionId: id, provider, model: 'focus-model', reasoningEffort: 'medium' }],
       `D6 arrow guard Enter commits the second row: ${JSON.stringify({ state, calls })}`)
+    assert.equal(posts().length, before)
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    await searchSettleFrame()
+    assert.equal(posts().length, before)
+    assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+  })
+
+  await searchSettleCase('D7 returning focus to the search box keeps the implicit preview active and confirmed', 'search-settle-d7-return', async id => {
+    await setSearchSettleGroups(id, { firstRowNoReasoning: true })
+    await renderSearchSettle(id)
+    await queryBox.fill('astra')
+    await waitSearchSettleControls(searchSettleTarget, 'D7 implicit preview before tabbing')
+    const initial = await readSearchSettleRowState()
+    assert.deepEqual(initial, { selected: ['Astra One'], active: ['Astra One'], focus: 'search' },
+      `D7 the implicit preview starts on the first row: ${JSON.stringify(initial)}`)
+    await tabToSearchSettleRow('Astra Two')
+    const onSecond = await readSearchSettleRowState()
+    assert.equal(onSecond.focus, 'Astra Two', `D7 Tab naturally moves focus to the second row: ${JSON.stringify(onSecond)}`)
+    assert.deepEqual(onSecond.selected, ['Astra One'],
+      `D7 the implicit preview stays on the first row while focus is on the second: ${JSON.stringify(onSecond)}`)
+    assert.deepEqual(onSecond.active, ['Astra Two'],
+      `D7 the focused second row becomes active: ${JSON.stringify(onSecond)}`)
+    await queryBox.click()
+    const focusedSearch = await readSearchSettleRowState()
+    assert.equal(focusedSearch.focus, 'search', `D7 clicking the search box returns focus there: ${JSON.stringify(focusedSearch)}`)
+    await page.waitForTimeout(650)
+    const state = await readSearchSettleRowState()
+    const controls = await readSearchSettleControls()
+    assert.equal(controls.busy, false, `D7 the controls settle after focus returns: ${JSON.stringify(controls)}`)
+    assert.equal(controls.speed, searchSettleTarget.speed,
+      `D7 the controls keep the preview after focus returns: ${JSON.stringify({ state, controls })}`)
+    assert.equal(controls.contextWindow, searchSettleTarget.contextWindow,
+      `D7 the window keeps the preview after focus returns: ${JSON.stringify({ state, controls })}`)
+    const before = posts().length
+    await page.keyboard.press('Enter')
+    await panel.waitFor({ state: 'hidden' })
+    await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+    const calls = await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id)
+    const detail = JSON.stringify({ state, controls, calls })
+    assert.deepEqual(state.selected, ['Astra One'], `D7 the previewed row stays selected after focus returns: ${detail}`)
+    assert.deepEqual(state.active, ['Astra One'], `D7 the active highlight follows the previewed row after focus returns: ${detail}`)
+    assert.equal(state.focus, 'search', `D7 focus stays in the search box: ${detail}`)
+    assert.deepEqual(calls, [{ sessionId: id, provider, model: otherModel }],
+      `D7 Enter commits the previewed first row: ${detail}`)
+    assert.equal(posts().length, before)
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    await searchSettleFrame()
+    assert.equal(posts().length, before)
+    assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+  })
+
+  await searchSettleCase('D7 focus on the second row stays active over the settle window', 'search-settle-d7-focus-guard', async id => {
+    await setSearchSettleGroups(id, { firstRowNoReasoning: true })
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, 'D7 focus guard implicit preview')
+    await tabToSearchSettleRow('Astra Two')
+    await page.waitForTimeout(650)
+    const state = await readSearchSettleRowState()
+    const before = posts().length
+    await page.keyboard.press('Enter')
+    await panel.waitFor({ state: 'hidden' })
+    await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+    const calls = await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id)
+    const detail = JSON.stringify({ state, calls })
+    assert.deepEqual(state.selected, ['Astra One'], `D7 focus guard keeps the implicit preview on the first row: ${detail}`)
+    assert.deepEqual(state.active, ['Astra Two'], `D7 focus guard keeps the active highlight on the focused row: ${detail}`)
+    assert.equal(state.focus, 'Astra Two', `D7 focus guard keeps focus on the second row: ${detail}`)
+    assert.deepEqual(calls, [{ sessionId: id, provider, model: 'focus-model', reasoningEffort: 'medium' }],
+      `D7 focus guard Enter commits the focused second row: ${detail}`)
+    assert.equal(posts().length, before)
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    await searchSettleFrame()
+    assert.equal(posts().length, before)
+    assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+  })
+
+  await searchSettleCase('D7 clicking the second row keeps the keyboard highlight off after focus returns', 'search-settle-d7-click-guard', async id => {
+    await setSearchSettleGroups(id, { firstRowNoReasoning: true })
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, 'D7 click guard implicit preview')
+    const rows = panel.locator('.t3mp-row')
+    assert.equal(await rows.count(), 2)
+    await tabToSearchSettleRow('Astra Two')
+    const beforeClick = await readSearchSettleRowState()
+    assert.equal(beforeClick.focus, 'Astra Two',
+      `D7 click guard starts with focus on the second row before clicking it: ${JSON.stringify(beforeClick)}`)
+    const before = posts().length
+    await rows.nth(1).locator('[data-t3mp-row]').click()
+    await page.waitForFunction(() => document.querySelector('.t3mp-row-selected .t3mp-row-name')?.textContent === 'Astra Two')
+    await page.waitForTimeout(650)
+    const state = await readSearchSettleRowState()
+    const controls = await readSearchSettleControls()
+    await page.keyboard.press('Enter')
+    await panel.waitFor({ state: 'hidden' })
+    await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+    const calls = await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id)
+    const detail = JSON.stringify({ state, controls, calls })
+    assert.deepEqual(state.selected, ['Astra Two'], `D7 click guard keeps the clicked row selected: ${detail}`)
+    assert.deepEqual(state.active, [], `D7 click guard keeps the keyboard highlight off after the click: ${detail}`)
+    assert.equal(state.focus, 'search', `D7 click guard leaves focus in the search box: ${detail}`)
+    assert.equal(controls.busy, false, `D7 click guard controls settle: ${detail}`)
+    assert.equal(controls.speed, searchSettleTarget.speed, `D7 click guard keeps the clicked row controls: ${detail}`)
+    assert.equal(controls.contextWindow, searchSettleTarget.contextWindow, `D7 click guard keeps the clicked row window: ${detail}`)
+    assert.deepEqual(calls, [{ sessionId: id, provider, model: 'focus-model', reasoningEffort: 'medium' }],
+      `D7 click guard Enter commits the clicked second row: ${detail}`)
+    assert.equal(posts().length, before)
+    await page.evaluate(id => window.fixture.releaseSelect(id), id)
+    await searchSettleFrame()
+    assert.equal(posts().length, before)
+    assert.equal(preferences.get(key(id)).speed, 'ultrafast')
+  })
+
+  await searchSettleCase('D8 connection reset rebuilds the implicit preview while the panel stays open', 'search-settle-d8-reset', async id => {
+    await setSearchSettleGroups(id)
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, 'D8 implicit preview before reset')
+    const beforeState = await readSearchSettleRowState()
+    assert.deepEqual(beforeState, { selected: ['Astra One'], active: ['Astra One'], focus: 'search' },
+      `D8 the implicit preview starts on the first row: ${JSON.stringify(beforeState)}`)
+    const before = posts().length
+    await page.evaluate(() => window.fixture.reset())
+    assert.equal(await panel.isVisible(), true, 'D8 connection reset keeps the panel open')
+    assert.equal(await queryBox.inputValue(), 'astra', 'D8 connection reset keeps the search query')
+    await waitSearchSettleControls(searchSettleTarget, 'D8 connection reset rebuilds the first row preview')
+    assert.equal(await panel.isVisible(), true, 'D8 the panel stays open after the rebuilt preview')
+    const state = await readSearchSettleRowState()
+    const detail = JSON.stringify(state)
+    assert.deepEqual(state.selected, ['Astra One'], `D8 reset keeps the first row selected: ${detail}`)
+    assert.deepEqual(state.active, ['Astra One'], `D8 reset keeps the first row active: ${detail}`)
+    assert.equal(state.focus, 'search', `D8 reset leaves focus in the search box: ${detail}`)
+    assert.equal(posts().length, before, 'D8 reset rebuild writes nothing')
+    assert.equal(await page.evaluate(id => window.fixture.selectCalls.some(call => call.sessionId === id), id), false,
+      'D8 reset does not switch models')
+  })
+
+  await searchSettleCase('D8 connection reset does not overwrite the explicit arrow selection', 'search-settle-d8-explicit', async id => {
+    await setSearchSettleGroups(id)
+    await renderSearchSettle(id, 'astra')
+    await waitSearchSettleControls(searchSettleTarget, 'D8 explicit guard implicit preview')
+    await queryBox.focus()
+    await page.keyboard.press('ArrowDown')
+    await page.waitForFunction(() => document.querySelector('.t3mp-row-selected .t3mp-row-name')?.textContent === 'Astra Two')
+    const explicitState = await readSearchSettleRowState()
+    assert.deepEqual(explicitState, { selected: ['Astra Two'], active: ['Astra Two'], focus: 'search' },
+      `D8 explicit guard starts on the explicit second row: ${JSON.stringify(explicitState)}`)
+    const before = posts().length
+    await page.evaluate(() => window.fixture.reset())
+    assert.equal(await panel.isVisible(), true, 'D8 explicit guard reset keeps the panel open')
+    assert.equal(await queryBox.inputValue(), 'astra', 'D8 explicit guard reset keeps the search query')
+    await page.waitForTimeout(700)
+    await assertSearchSettleControls(searchSettleCurrent, 'D8 explicit guard reset does not auto-preview the first row')
+    const state = await readSearchSettleRowState()
+    const detail = JSON.stringify(state)
+    assert.deepEqual(state, { selected: ['Astra Two'], active: ['Astra Two'], focus: 'search' },
+      `D8 explicit guard keeps the explicit second row highlight after reset: ${detail}`)
+    assert.equal(posts().length, before)
+    await page.keyboard.press('Enter')
+    await panel.waitFor({ state: 'hidden' })
+    await page.waitForFunction(id => window.fixture.selects.some(call => call.sessionId === id), id)
+    const calls = await page.evaluate(id => window.fixture.selectCalls.filter(call => call.sessionId === id), id)
+    assert.deepEqual(calls, [{ sessionId: id, provider, model: 'focus-model', reasoningEffort: 'medium' }],
+      `D8 explicit guard Enter commits the second row: ${JSON.stringify({ state, calls })}`)
     assert.equal(posts().length, before)
     await page.evaluate(id => window.fixture.releaseSelect(id), id)
     await searchSettleFrame()
